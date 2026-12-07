@@ -1,0 +1,998 @@
+{
+  "_type": "export",
+  "__export_format": 4,
+  "__export_date": "2026-12-07T00:00:00.000Z",
+  "__export_source": "opengym",
+  "resources": [
+    {
+      "_id": "wrk_opengym",
+      "_type": "workspace",
+      "name": "Open Gym API",
+      "description": "Collection para testes locais da API Open Gym. Em desenvolvimento o backend roda com AUTH_DISABLED=true: os tokens abaixo são ignorados. Use o header X-Dev-User-Id (variável dev_user_id) para simular um usuário existente; vazio usa o usuário dev padrão (PERSONAL + TRAINEE)."
+    },
+    {
+      "_id": "env_opengym",
+      "_type": "environment",
+      "parentId": "wrk_opengym",
+      "name": "Base Environment",
+      "data": {
+        "base_url": "http://localhost:3000/v1",
+        "access_token": "",
+        "refresh_token": "",
+        "email": "ana@opengym.local",
+        "password": "Str0ngP@ssw0rd!",
+        "invitation_id": "",
+        "invitation_token": "",
+        "student_id": "",
+        "exercise_id": "",
+        "media_id": "",
+        "routine_id": "",
+        "routine_revision": 1,
+        "workout_id": "",
+        "session_id": "bdf40bcb-cc40-4ef4-882a-cc074b99ca01",
+        "session_exercise_id": "bdf40bcb-cc40-4ef4-882a-cc074b99ca02",
+        "session_set_id": "bdf40bcb-cc40-4ef4-882a-cc074b99ca03",
+        "share_link_id": "",
+        "share_token": "",
+        "dev_user_id": ""
+      }
+    },
+    {
+      "_id": "fld_1",
+      "_type": "request_group",
+      "parentId": "wrk_opengym",
+      "name": "Health"
+    },
+    {
+      "_id": "req_3",
+      "_type": "request",
+      "parentId": "fld_1",
+      "name": "Liveness check",
+      "method": "GET",
+      "url": "{{ _.base_url }}/health",
+      "headers": [],
+      "parameters": [],
+      "authentication": {},
+      "description": "GET /v1/health"
+    },
+    {
+      "_id": "req_4",
+      "_type": "request",
+      "parentId": "fld_1",
+      "name": "Readiness check including PostgreSQL connectivity",
+      "method": "GET",
+      "url": "{{ _.base_url }}/health/ready",
+      "headers": [],
+      "parameters": [],
+      "authentication": {},
+      "description": "GET /v1/health/ready"
+    },
+    {
+      "_id": "fld_2",
+      "_type": "request_group",
+      "parentId": "wrk_opengym",
+      "name": "Auth"
+    },
+    {
+      "_id": "req_6",
+      "_type": "request",
+      "parentId": "fld_2",
+      "name": "Create account and select initial roles",
+      "method": "POST",
+      "url": "{{ _.base_url }}/auth/register",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "parameters": [],
+      "authentication": {},
+      "description": "POST /v1/auth/register",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"name\": \"Ana Silva\",\n  \"email\": \"{{ _.email }}\",\n  \"password\": \"{{ _.password }}\",\n  \"roles\": [\n    \"TRAINEE\"\n  ]\n}"
+      }
+    },
+    {
+      "_id": "req_7",
+      "_type": "request",
+      "parentId": "fld_2",
+      "name": "Authenticate with email/password and issue session",
+      "method": "POST",
+      "url": "{{ _.base_url }}/auth/login",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "parameters": [],
+      "authentication": {},
+      "description": "POST /v1/auth/login",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"email\": \"{{ _.email }}\",\n  \"password\": \"{{ _.password }}\"\n}"
+      }
+    },
+    {
+      "_id": "req_8",
+      "_type": "request",
+      "parentId": "fld_2",
+      "name": "Rotate refresh session and issue fresh access token",
+      "method": "POST",
+      "url": "{{ _.base_url }}/auth/refresh",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        }
+      ],
+      "parameters": [],
+      "authentication": {},
+      "description": "POST /v1/auth/refresh",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"refreshToken\": \"{{ _.refresh_token }}\"\n}"
+      }
+    },
+    {
+      "_id": "req_9",
+      "_type": "request",
+      "parentId": "fld_2",
+      "name": "Revoke current or all refresh sessions for authenticated user",
+      "method": "POST",
+      "url": "{{ _.base_url }}/auth/logout",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "POST /v1/auth/logout",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"refreshToken\": \"{{ _.refresh_token }}\"\n}"
+      }
+    },
+    {
+      "_id": "fld_3",
+      "_type": "request_group",
+      "parentId": "wrk_opengym",
+      "name": "Users"
+    },
+    {
+      "_id": "req_11",
+      "_type": "request",
+      "parentId": "fld_3",
+      "name": "Get authenticated user profile and roles",
+      "method": "GET",
+      "url": "{{ _.base_url }}/me",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "GET /v1/me"
+    },
+    {
+      "_id": "fld_4",
+      "_type": "request_group",
+      "parentId": "wrk_opengym",
+      "name": "Relationships"
+    },
+    {
+      "_id": "req_13",
+      "_type": "request",
+      "parentId": "fld_4",
+      "name": "List active linked students and pending invitations",
+      "method": "GET",
+      "url": "{{ _.base_url }}/students",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "limit",
+          "value": "20",
+          "disabled": true
+        },
+        {
+          "name": "cursor",
+          "value": "",
+          "disabled": true
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "GET /v1/students"
+    },
+    {
+      "_id": "req_14",
+      "_type": "request",
+      "parentId": "fld_4",
+      "name": "Create single-use student invitation and return token once",
+      "method": "POST",
+      "url": "{{ _.base_url }}/invitations",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "POST /v1/invitations",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"expiresInHours\": 48\n}"
+      }
+    },
+    {
+      "_id": "req_15",
+      "_type": "request",
+      "parentId": "fld_4",
+      "name": "Accept invitation token and create active trainer-student link",
+      "method": "POST",
+      "url": "{{ _.base_url }}/invitations/accept",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "POST /v1/invitations/accept",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"token\": \"{{ _.invitation_token }}\"\n}"
+      }
+    },
+    {
+      "_id": "req_16",
+      "_type": "request",
+      "parentId": "fld_4",
+      "name": "Revoke a pending invitation created by the trainer",
+      "method": "DELETE",
+      "url": "{{ _.base_url }}/invitations/{{ _.invitation_id }}",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "DELETE /v1/invitations/{id}"
+    },
+    {
+      "_id": "req_17",
+      "_type": "request",
+      "parentId": "fld_4",
+      "name": "Get minimal profile of an actively linked student",
+      "method": "GET",
+      "url": "{{ _.base_url }}/students/{{ _.student_id }}",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "GET /v1/students/{id}"
+    },
+    {
+      "_id": "req_18",
+      "_type": "request",
+      "parentId": "fld_4",
+      "name": "End active trainer-student link (trainer or student)",
+      "method": "DELETE",
+      "url": "{{ _.base_url }}/students/{{ _.student_id }}/link",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "DELETE /v1/students/{id}/link"
+    },
+    {
+      "_id": "fld_5",
+      "_type": "request_group",
+      "parentId": "wrk_opengym",
+      "name": "Exercises"
+    },
+    {
+      "_id": "req_20",
+      "_type": "request",
+      "parentId": "fld_5",
+      "name": "Search available global and private exercises",
+      "method": "GET",
+      "url": "{{ _.base_url }}/exercises",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "limit",
+          "value": "20",
+          "disabled": true
+        },
+        {
+          "name": "cursor",
+          "value": "",
+          "disabled": true
+        },
+        {
+          "name": "q",
+          "value": "",
+          "disabled": true
+        },
+        {
+          "name": "category",
+          "value": "",
+          "disabled": true
+        },
+        {
+          "name": "exerciseType",
+          "value": "",
+          "disabled": true
+        },
+        {
+          "name": "muscle",
+          "value": "",
+          "disabled": true
+        },
+        {
+          "name": "scope",
+          "value": "all",
+          "disabled": true
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "GET /v1/exercises"
+    },
+    {
+      "_id": "req_21",
+      "_type": "request",
+      "parentId": "fld_5",
+      "name": "Create a private exercise",
+      "method": "POST",
+      "url": "{{ _.base_url }}/exercises",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "POST /v1/exercises",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"name\": \"Agachamento Búlgaro\",\n  \"instructions\": \"Mantenha o tronco estável e desça controladamente.\",\n  \"category\": \"legs\",\n  \"exerciseType\": \"REPS\"\n}"
+      }
+    },
+    {
+      "_id": "req_22",
+      "_type": "request",
+      "parentId": "fld_5",
+      "name": "Update a private exercise owned by the authenticated user",
+      "method": "PATCH",
+      "url": "{{ _.base_url }}/exercises/{{ _.exercise_id }}",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "PATCH /v1/exercises/{id}",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"name\": \"Agachamento Búlgaro atualizado\"\n}"
+      }
+    },
+    {
+      "_id": "fld_6",
+      "_type": "request_group",
+      "parentId": "wrk_opengym",
+      "name": "Media"
+    },
+    {
+      "_id": "req_24",
+      "_type": "request",
+      "parentId": "fld_6",
+      "name": "Upload an exercise image or video via multipart/form-data",
+      "method": "POST",
+      "url": "{{ _.base_url }}/media",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "POST /v1/media",
+      "body": {
+        "mimeType": "multipart/form-data",
+        "params": [
+          {
+            "name": "file",
+            "type": "file",
+            "fileName": ""
+          },
+          {
+            "name": "source",
+            "value": "",
+            "disabled": true
+          },
+          {
+            "name": "license",
+            "value": "",
+            "disabled": true
+          },
+          {
+            "name": "attribution",
+            "value": "",
+            "disabled": true
+          }
+        ]
+      }
+    },
+    {
+      "_id": "req_25",
+      "_type": "request",
+      "parentId": "fld_6",
+      "name": "Stream authorized media asset",
+      "method": "GET",
+      "url": "{{ _.base_url }}/media/{{ _.media_id }}",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "GET /v1/media/{id}"
+    },
+    {
+      "_id": "fld_7",
+      "_type": "request_group",
+      "parentId": "wrk_opengym",
+      "name": "Routines"
+    },
+    {
+      "_id": "req_27",
+      "_type": "request",
+      "parentId": "fld_7",
+      "name": "List routines owned by or assigned to the authenticated user",
+      "method": "GET",
+      "url": "{{ _.base_url }}/me/routines",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "limit",
+          "value": "20",
+          "disabled": true
+        },
+        {
+          "name": "cursor",
+          "value": "",
+          "disabled": true
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "GET /v1/me/routines"
+    },
+    {
+      "_id": "req_28",
+      "_type": "request",
+      "parentId": "fld_7",
+      "name": "Create a self-authored routine",
+      "method": "POST",
+      "url": "{{ _.base_url }}/me/routines",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "POST /v1/me/routines",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"name\": \"Hipertrofia ABC\",\n  \"workouts\": [\n    {\n      \"name\": \"Treino A\",\n      \"position\": 1,\n      \"exercises\": [\n        {\n          \"exerciseId\": \"{{ _.exercise_id }}\",\n          \"position\": 1,\n          \"restSeconds\": 90,\n          \"plannedSets\": [\n            {\n              \"position\": 1,\n              \"type\": \"WORK\",\n              \"targetReps\": 10,\n              \"targetLoadKg\": 40\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+      }
+    },
+    {
+      "_id": "req_29",
+      "_type": "request",
+      "parentId": "fld_7",
+      "name": "List routines authored by the trainer for an actively linked student",
+      "method": "GET",
+      "url": "{{ _.base_url }}/students/{{ _.student_id }}/routines",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "limit",
+          "value": "20",
+          "disabled": true
+        },
+        {
+          "name": "cursor",
+          "value": "",
+          "disabled": true
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "GET /v1/students/{id}/routines"
+    },
+    {
+      "_id": "req_30",
+      "_type": "request",
+      "parentId": "fld_7",
+      "name": "Create a routine for an actively linked student",
+      "method": "POST",
+      "url": "{{ _.base_url }}/students/{{ _.student_id }}/routines",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "POST /v1/students/{id}/routines",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"name\": \"Hipertrofia ABC\",\n  \"workouts\": [\n    {\n      \"name\": \"Treino A\",\n      \"position\": 1,\n      \"exercises\": [\n        {\n          \"exerciseId\": \"{{ _.exercise_id }}\",\n          \"position\": 1,\n          \"restSeconds\": 90,\n          \"plannedSets\": [\n            {\n              \"position\": 1,\n              \"type\": \"WORK\",\n              \"targetReps\": 10,\n              \"targetLoadKg\": 40\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+      }
+    },
+    {
+      "_id": "req_31",
+      "_type": "request",
+      "parentId": "fld_7",
+      "name": "Read full routine plan if authorized",
+      "method": "GET",
+      "url": "{{ _.base_url }}/routines/{{ _.routine_id }}",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "GET /v1/routines/{id}"
+    },
+    {
+      "_id": "req_32",
+      "_type": "request",
+      "parentId": "fld_7",
+      "name": "Atomically replace routine plan using baseRevision optimistic lock",
+      "method": "PUT",
+      "url": "{{ _.base_url }}/routines/{{ _.routine_id }}",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "PUT /v1/routines/{id}",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"baseRevision\": 1,\n  \"name\": \"Hipertrofia ABC - Fase 2\",\n  \"workouts\": [\n    {\n      \"name\": \"Treino A\",\n      \"position\": 1,\n      \"exercises\": [\n        {\n          \"exerciseId\": \"{{ _.exercise_id }}\",\n          \"position\": 1,\n          \"restSeconds\": 90,\n          \"plannedSets\": [\n            {\n              \"position\": 1,\n              \"type\": \"WORK\",\n              \"targetReps\": 10,\n              \"targetLoadKg\": 40\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+      }
+    },
+    {
+      "_id": "req_33",
+      "_type": "request",
+      "parentId": "fld_7",
+      "name": "Activate routine for its trainee",
+      "method": "POST",
+      "url": "{{ _.base_url }}/routines/{{ _.routine_id }}/activate",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "POST /v1/routines/{id}/activate"
+    },
+    {
+      "_id": "fld_8",
+      "_type": "request_group",
+      "parentId": "wrk_opengym",
+      "name": "Workout Sessions"
+    },
+    {
+      "_id": "req_35",
+      "_type": "request",
+      "parentId": "fld_8",
+      "name": "List active workouts available for execution",
+      "method": "GET",
+      "url": "{{ _.base_url }}/me/workouts",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "limit",
+          "value": "20",
+          "disabled": true
+        },
+        {
+          "name": "cursor",
+          "value": "",
+          "disabled": true
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "GET /v1/me/workouts"
+    },
+    {
+      "_id": "req_36",
+      "_type": "request",
+      "parentId": "fld_8",
+      "name": "Download workout plan, revision, and latest loads for offline execution",
+      "method": "GET",
+      "url": "{{ _.base_url }}/me/workouts/{{ _.workout_id }}/offline-package",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "GET /v1/me/workouts/{id}/offline-package"
+    },
+    {
+      "_id": "req_37",
+      "_type": "request",
+      "parentId": "fld_8",
+      "name": "Submit a completed workout session idempotently",
+      "method": "POST",
+      "url": "{{ _.base_url }}/me/workout-sessions",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "POST /v1/me/workout-sessions",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"id\": \"{{ _.session_id }}\",\n  \"workoutId\": \"{{ _.workout_id }}\",\n  \"routineRevision\": 1,\n  \"workoutNameSnapshot\": \"Treino A\",\n  \"startedAt\": \"2026-12-07T10:00:00Z\",\n  \"finishedAt\": \"2026-12-07T10:45:00Z\",\n  \"feedback\": \"Treino concluído\",\n  \"exercises\": [\n    {\n      \"id\": \"{{ _.session_exercise_id }}\",\n      \"exerciseId\": \"{{ _.exercise_id }}\",\n      \"nameSnapshot\": \"Agachamento Búlgaro\",\n      \"position\": 1,\n      \"sets\": [\n        {\n          \"id\": \"{{ _.session_set_id }}\",\n          \"position\": 1,\n          \"type\": \"WORK\",\n          \"reps\": 10,\n          \"loadKg\": 40\n        }\n      ]\n    }\n  ]\n}"
+      }
+    },
+    {
+      "_id": "req_38",
+      "_type": "request",
+      "parentId": "fld_8",
+      "name": "List own recorded workout sessions",
+      "method": "GET",
+      "url": "{{ _.base_url }}/me/workout-sessions",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "limit",
+          "value": "20",
+          "disabled": true
+        },
+        {
+          "name": "cursor",
+          "value": "",
+          "disabled": true
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "GET /v1/me/workout-sessions"
+    },
+    {
+      "_id": "req_39",
+      "_type": "request",
+      "parentId": "fld_8",
+      "name": "Get details of a specific recorded session",
+      "method": "GET",
+      "url": "{{ _.base_url }}/me/workout-sessions/{{ _.session_id }}",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "GET /v1/me/workout-sessions/{id}"
+    },
+    {
+      "_id": "req_40",
+      "_type": "request",
+      "parentId": "fld_8",
+      "name": "List workout sessions of an actively linked student",
+      "method": "GET",
+      "url": "{{ _.base_url }}/students/{{ _.student_id }}/workout-sessions",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "limit",
+          "value": "20",
+          "disabled": true
+        },
+        {
+          "name": "cursor",
+          "value": "",
+          "disabled": true
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "GET /v1/students/{id}/workout-sessions"
+    },
+    {
+      "_id": "fld_9",
+      "_type": "request_group",
+      "parentId": "wrk_opengym",
+      "name": "History"
+    },
+    {
+      "_id": "req_42",
+      "_type": "request",
+      "parentId": "fld_9",
+      "name": "Get personal execution history and last load for an exercise",
+      "method": "GET",
+      "url": "{{ _.base_url }}/me/exercises/{{ _.exercise_id }}/history",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "limit",
+          "value": "20",
+          "disabled": true
+        },
+        {
+          "name": "cursor",
+          "value": "",
+          "disabled": true
+        }
+      ],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "GET /v1/me/exercises/{id}/history"
+    },
+    {
+      "_id": "fld_10",
+      "_type": "request_group",
+      "parentId": "wrk_opengym",
+      "name": "Sharing"
+    },
+    {
+      "_id": "req_44",
+      "_type": "request",
+      "parentId": "fld_10",
+      "name": "Create a public read-only share link for a routine",
+      "method": "POST",
+      "url": "{{ _.base_url }}/routines/{{ _.routine_id }}/share-links",
+      "headers": [
+        {
+          "name": "Content-Type",
+          "value": "application/json"
+        },
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "POST /v1/routines/{id}/share-links",
+      "body": {
+        "mimeType": "application/json",
+        "text": "{\n  \"expiresInHours\": 48\n}"
+      }
+    },
+    {
+      "_id": "req_45",
+      "_type": "request",
+      "parentId": "fld_10",
+      "name": "Revoke a routine share link",
+      "method": "DELETE",
+      "url": "{{ _.base_url }}/routines/{{ _.routine_id }}/share-links/{{ _.share_link_id }}",
+      "headers": [
+        {
+          "name": "X-Dev-User-Id",
+          "value": "{{ _.dev_user_id }}"
+        }
+      ],
+      "parameters": [],
+      "authentication": {
+        "type": "bearer",
+        "token": "{{ _.access_token }}"
+      },
+      "description": "DELETE /v1/routines/{id}/share-links/{linkId}"
+    },
+    {
+      "_id": "req_46",
+      "_type": "request",
+      "parentId": "fld_10",
+      "name": "Read minimal public projection of a shared routine",
+      "method": "GET",
+      "url": "{{ _.base_url }}/public/routines/{{ _.share_token }}",
+      "headers": [],
+      "parameters": [],
+      "authentication": {},
+      "description": "GET /v1/public/routines/{token}"
+    }
+  ]
+}

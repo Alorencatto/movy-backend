@@ -1,0 +1,50 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: open-gym-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-opengym}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-opengym}
+      POSTGRES_DB: ${POSTGRES_DB:-opengym}
+    ports:
+      - '${POSTGRES_PORT:-5433}:5432'
+    volumes:
+      - open_gym_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-opengym} -d ${POSTGRES_DB:-opengym}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: open-gym-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-opengym}:${POSTGRES_PASSWORD:-opengym}@postgres:5432/${POSTGRES_DB:-opengym}?schema=public
+      # Development only: remove Bearer-token requirements.
+      AUTH_DISABLED: ${AUTH_DISABLED:-true}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-change-me-development-access-secret-minimum-32-chars}
+      JWT_ACCESS_TTL_SECONDS: ${JWT_ACCESS_TTL_SECONDS:-900}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      INVITATION_TTL_HOURS: ${INVITATION_TTL_HOURS:-168}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3001,http://localhost:8081}
+      UPLOAD_DIR: /data/uploads
+      UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-10485760}
+    ports:
+      - '${API_PORT:-3000}:3000'
+    volumes:
+      - open_gym_uploads_data:/data/uploads
+    profiles:
+      - full
+
+volumes:
+  open_gym_postgres_data:
+  open_gym_uploads_data:

@@ -1,0 +1,69 @@
+export const UserRole = {
+  PERSONAL: 'PERSONAL',
+  TRAINEE: 'TRAINEE',
+} as const;
+export type UserRole = (typeof UserRole)[keyof typeof UserRole];
+
+export const ExerciseType = {
+  REPS: 'REPS',
+  TIME: 'TIME',
+  BODYWEIGHT: 'BODYWEIGHT',
+} as const;
+export type ExerciseType = (typeof ExerciseType)[keyof typeof ExerciseType];
+
+export const PlannedSetType = {
+  WORK: 'WORK',
+  WARMUP: 'WARMUP',
+} as const;
+export type PlannedSetType = (typeof PlannedSetType)[keyof typeof PlannedSetType];
+
+export const MuscleRole = {
+  PRIMARY: 'PRIMARY',
+  SECONDARY: 'SECONDARY',
+} as const;
+export type MuscleRole = (typeof MuscleRole)[keyof typeof MuscleRole];
+
+export const RoutineStatus = {
+  DRAFT: 'DRAFT',
+  ACTIVE: 'ACTIVE',
+  ARCHIVED: 'ARCHIVED',
+} as const;
+export type RoutineStatus = (typeof RoutineStatus)[keyof typeof RoutineStatus];
+
+export const ErrorCode = {
+  VALIDATION_ERROR: 'VALIDATION_ERROR',
+  UNAUTHORIZED: 'UNAUTHORIZED',
+  INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
+  TOKEN_EXPIRED: 'TOKEN_EXPIRED',
+  REFRESH_TOKEN_REUSED: 'REFRESH_TOKEN_REUSED',
+  FORBIDDEN: 'FORBIDDEN',
+  NOT_FOUND: 'NOT_FOUND',
+  EMAIL_ALREADY_IN_USE: 'EMAIL_ALREADY_IN_USE',
+  INVITATION_INVALID: 'INVITATION_INVALID',
+  INVITATION_EXPIRED: 'INVITATION_EXPIRED',
+  INVITATION_REVOKED: 'INVITATION_REVOKED',
+  INVITATION_ALREADY_USED: 'INVITATION_ALREADY_USED',
+  INVITATION_SELF_ACCEPT: 'INVITATION_SELF_ACCEPT',
+  LINK_ALREADY_EXISTS: 'LINK_ALREADY_EXISTS',
+  LINK_REVOKED: 'LINK_REVOKED',
+  ROUTINE_REVISION_CONFLICT: 'ROUTINE_REVISION_CONFLICT',
+  IDEMPOTENCY_CONFLICT: 'IDEMPOTENCY_CONFLICT',
+  PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
+  RATE_LIMIT_EXCEEDED: 'RATE_LIMIT_EXCEEDED',
+  INTERNAL_ERROR: 'INTERNAL_ERROR',
+} as const;
+export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
+
+export interface ApiErrorResponse {
+  error: {
+    code: string;
+    message: string;
+    details?: Record<string, unknown>;
+    requestId: string;
+  };
+}
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  nextCursor: string | null;
+}

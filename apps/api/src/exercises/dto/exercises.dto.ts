@@ -1,0 +1,134 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ExerciseType, MuscleRole } from '@prisma/client';
+import { Type } from 'class-transformer';
+import {
+  ArrayUnique,
+  IsArray,
+  IsEnum,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  MinLength,
+  ValidateNested,
+} from 'class-validator';
+import { CursorPaginationQueryDto } from '../../common/pagination/pagination-query.dto';
+
+export class ExerciseMuscleInputDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  muscleId!: string;
+
+  @ApiProperty({ enum: MuscleRole })
+  @IsEnum(MuscleRole)
+  role!: MuscleRole;
+}
+
+export class CreateExerciseDto {
+  @ApiProperty({ example: 'Agachamento Búlgaro', minLength: 2, maxLength: 150 })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(150)
+  name!: string;
+
+  @ApiPropertyOptional({ example: 'Mantenha o tronco estável e desça controladamente.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  instructions?: string;
+
+  @ApiProperty({ example: 'legs', minLength: 2, maxLength: 80 })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(80)
+  category!: string;
+
+  @ApiProperty({ enum: ExerciseType, example: ExerciseType.REPS })
+  @IsEnum(ExerciseType)
+  exerciseType!: ExerciseType;
+
+  @ApiPropertyOptional({ type: [ExerciseMuscleInputDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ExerciseMuscleInputDto)
+  muscles?: ExerciseMuscleInputDto[];
+
+  @ApiPropertyOptional({ type: [String], description: 'Ordered list of authorized media asset IDs' })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  mediaIds?: string[];
+}
+
+export class UpdateExerciseDto {
+  @ApiPropertyOptional({ minLength: 2, maxLength: 150 })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(150)
+  name?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  instructions?: string;
+
+  @ApiPropertyOptional({ minLength: 2, maxLength: 80 })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(80)
+  category?: string;
+
+  @ApiPropertyOptional({ enum: ExerciseType })
+  @IsOptional()
+  @IsEnum(ExerciseType)
+  exerciseType?: ExerciseType;
+
+  @ApiPropertyOptional({ type: [ExerciseMuscleInputDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ExerciseMuscleInputDto)
+  muscles?: ExerciseMuscleInputDto[];
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  mediaIds?: string[];
+}
+
+export class ListExercisesQueryDto extends CursorPaginationQueryDto {
+  @ApiPropertyOptional({ description: 'Search by name or instructions' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  q?: string;
+
+  @ApiPropertyOptional({ description: 'Filter by category' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  category?: string;
+
+  @ApiPropertyOptional({ enum: ExerciseType })
+  @IsOptional()
+  @IsEnum(ExerciseType)
+  exerciseType?: ExerciseType;
+
+  @ApiPropertyOptional({ description: 'Filter by muscle slug' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  muscle?: string;
+
+  @ApiPropertyOptional({ enum: ['all', 'global', 'mine'], default: 'all' })
+  @IsOptional()
+  @IsEnum(['all', 'global', 'mine'])
+  scope?: 'all' | 'global' | 'mine' = 'all';
+}

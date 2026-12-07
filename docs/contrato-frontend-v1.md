@@ -1,0 +1,1595 @@
+# Contrato de Dados — Open Gym API v1
+
+**Status:** rascunho inicial para alinhamento com o frontend  
+**Versão do contrato:** 1.0-draft  
+**Data:** 2026-12-07  
+**Fonte:** código atual de `apps/api` (NestJS + Prisma) e `packages/domain`  
+**Documentação interativa:** `http://localhost:3000/v1/docs`  
+**Coleção Insomnia:** `docs/insomnia/opengym-insomnia.json`
+
+> Este documento descreve o formato real das requisições e respostas do backend atual.  
+> Ele não substitui o Swagger, mas complementa o Swagger porque hoje as respostas de sucesso **não têm schema** no OpenAPI.  
+> Tipos TypeScript prontos para copiar: [`docs/contrato-frontend-v1.types.ts`](./contrato-frontend-v1.types.ts).
+
+---
+
+## TL;DR para o dev frontend
+
+- **Base:** `http://localhost:3000/v1`.
+- **Auth em desenvolvimento:** o backend está com `AUTH_DISABLED=true`; **nenhuma rota exige `Authorization`**. Sem header adicional, a API usa um usuário dev com os dois papéis (`PERSONAL` + `TRAINEE`). Para simular outro usuário, envie `X-Dev-User-Id: <uuid>`.
+- **Auth em produção:** quando `AUTH_DISABLED=false`, todas as rotas protegidas exigem `Authorization: Bearer <accessToken>`.
+- **Fluxo completo de auth (para quando for reativado):** access token de 15 min + refresh rotativo. Guarde **os dois** tokens; o refresh antigo morre a cada rotação.
+- **Erros:** sempre `{ error: { code, message, details?, requestId } }`. `404` também significa “sem permissão”.
+- **Listas:** `{ items, nextCursor }`; `limit` 1–100; cursor é opaco.
+- **Datas:** ISO-8601 UTC. **Cargas:** número em kg. **IDs:** UUID (use v4 no cliente).
+- **Sessão offline:** UUIDs gerados no cliente; reenvie o **mesmo payload** para idempotência (201 na primeira, 200 no replay, 409 se mudar o conteúdo).
+- **Mídia:** `GET /media/:id` exige Bearer quando a autenticação está ativa; não use direto em `<img src>`. Baixe via `fetch` + blob.
+- **Papéis:** `PERSONAL` para área de personal; `TRAINEE` para aluno. Um usuário pode ter os dois.
+- **Lacunas já conhecidas:** sem `GET /muscles`, sem nome do personal para o aluno, sem listagem de share links, sem arquivar/excluir rotina/exercício/mídia, sem filtros de histórico. Veja a seção 7.
+- **Tipos prontos:** [`contrato-frontend-v1.types.ts`](./contrato-frontend-v1.types.ts).
+
+---
+
+## 1. Fundamentos
+
+### 1.1 Base URL e versionamento
+
+| Item | Valor |
+|---|---|
+| Base URL local | `http://localhost:3000/v1` |
+| Versionamento | prefixo de path `/v1` |
+| Formato | JSON (`application/json`), exceto upload e download de mídia |
+| Autenticação | desativada em dev (`AUTH_DISABLED=true`); Bearer quando reativada |
+| Request ID | header `X-Request-Id` (aceito e devolvido) |
+
+### 1.2 Headers
+
+**Modo atual de desenvolvimento (`AUTH_DISABLED=true`):**
+
+Nenhum header de autenticação é necessário.
+
+```http
+Content-Type: application/json
+```
+
+Opcionalmente, para simular um usuário específico já existente:
+
+```http
+X-Dev-User-Id: <uuid>
+```
+
+- Sem `X-Dev-User-Id`, a API usa o usuário dev padrão `dev@opengym.local`, criado automaticamente com os papéis `PERSONAL` e `TRAINEE`.
+- Com o header, a API usa o usuário informado (precisa existir e estar `ACTIVE`); papéis e permissões passam a ser os desse usuário.
+- UUID inválido ou usuário inexistente/inativo retorna `400 VALIDATION_ERROR`.
+- Papéis (`@Roles`) **não bloqueiam** nenhuma rota enquanto `AUTH_DISABLED=true`.
+- `AUTH_DISABLED=true` é rejeitado pelo backend quando `NODE_ENV=production`.
+
+**Quando a autenticação for reativada (`AUTH_DISABLED=false`):**
+
+```http
+Authorization: Bearer <accessToken>
+Content-Type: application/json
+```
+
+**Opcional, recomendado:**
+
+```http
+X-Request-Id: <id-de-8-a-64-caracteres-[a-zA-Z0-9_-]>
+```
+
+Se o `X-Request-Id` não for enviado, o servidor gera um UUID e devolve no header da resposta. O mesmo valor aparece em `error.requestId` quando há erro.
+
+**Headers expostos pelo CORS:** `X-Request-Id`.  
+**Headers aceitos pelo CORS:** `Content-Type`, `Authorization`, `X-Request-Id`, `X-Dev-User-Id`.
+
+### 1.3 Autenticação e sessão
+
+> **Modo atual:** `AUTH_DISABLED=true` em desenvolvimento. As rotas não exigem token; a identidade vem do header `X-Dev-User-Id` ou do usuário dev padrão. O restante desta seção descreve o comportamento quando a autenticação for reativada (`AUTH_DISABLED=false`).
+
+- **Access token:** JWT Bearer, TTL padrão de **900 segundos** (15 min).
+- **Refresh token:** token opaco, TTL padrão de **30 dias**, rotativo.
+- **Rotação:** cada `POST /auth/refresh` invalida o refresh token anterior e devolve um novo.
+- **Reuso:** usar um refresh token já rotacionado revoga **todas** as sessões ativas do usuário e retorna `401 REFRESH_TOKEN_REUSED`.
+- **Logout:** com access token válido, revoga um refresh token específico ou todas as sessões.
+- O access token carrega `sub` (user id), `roles` e `type: "access"`, mas o backend recarrega usuário e papéis do banco a cada requisição.
+- **Papéis:** `PERSONAL` e `TRAINEE`. Um usuário pode ter os dois.
+- **Não existe** endpoint de troca de papel, reset de senha, alteração de perfil ou exclusão de conta no MVP.
+
+Fluxo recomendado:
+
+1. `POST /auth/register` ou `POST /auth/login` → guardar `accessToken` e `refreshToken`.
+2. Usar `accessToken` nas rotas protegidas.
+3. Em `401`, chamar `POST /auth/refresh`.
+4. Guardar **os dois** tokens novos; o refresh antigo deixa de valer.
+5. Após refresh, chamar `GET /me` se precisar do usuário novamente (o refresh não devolve `user`).
+6. Em `401 REFRESH_TOKEN_REUSED` ou `TOKEN_EXPIRED` no refresh, limpar sessão e voltar ao login.
+
+### 1.4 Formato de erro
+
+Todas as falhas usam o mesmo envelope:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Validation failed.",
+    "details": {
+      "issues": ["name must be longer than or equal to 2 characters"]
+    },
+    "requestId": "3f7c0b1e-9a4d-4f0e-8a1c-2d6b5e4f7a90"
+  }
+}
+```
+
+```ts
+interface ApiErrorResponse {
+  error: {
+    code: string;
+    message: string;
+    details?: Record<string, unknown>;
+    requestId: string;
+  };
+}
+```
+
+Observações:
+
+- `details` é opcional.
+- Em erros de validação, `details.issues` é um array de strings.
+- Hoje as mensagens de validação **não vêm com o nome do campo em uma chave estruturada**. Para mapear erro por campo, será necessário combinar com validação local no frontend ou evoluir o backend.
+- Em conflito de revisão de rotina, `details.currentRevision` traz a revisão atual.
+- **404 é usado propositalmente para recursos sem permissão**, para não vazar existência. Não trate todo 404 como “bug de rota”.
+- Única exceção recuperável: `403 LINK_REVOKED` no envio de sessão offline.
+
+### 1.5 Códigos de erro
+
+| Código | HTTP típico | Quando acontece |
+|---|---|---|
+| `VALIDATION_ERROR` | 400 | Payload, query, cursor ou UUID inválido |
+| `UNAUTHORIZED` | 401 | Token ausente/inválido, sessão inválida |
+| `INVALID_CREDENTIALS` | 401 | Email/senha incorretos ou usuário inativo |
+| `TOKEN_EXPIRED` | 401 | Refresh token expirado |
+| `REFRESH_TOKEN_REUSED` | 401 | Refresh token já rotacionado/revogado |
+| `FORBIDDEN` | 403 | Papel insuficiente ou rotina de outro autor |
+| `NOT_FOUND` | 404 | Recurso inexistente ou sem permissão |
+| `EMAIL_ALREADY_IN_USE` | 409 | Email já cadastrado |
+| `INVITATION_INVALID` | 404 | Token de convite inexistente |
+| `INVITATION_EXPIRED` | 409 | Convite expirado |
+| `INVITATION_REVOKED` | 409 | Convite revogado |
+| `INVITATION_ALREADY_USED` | 409 | Convite já aceito |
+| `INVITATION_SELF_ACCEPT` | 400 | Personal tentou aceitar o próprio convite |
+| `LINK_ALREADY_EXISTS` | 409 | Vínculo ativo já existe |
+| `LINK_REVOKED` | 403 | Vínculo encerrado durante execução offline |
+| `ROUTINE_REVISION_CONFLICT` | 409 | `baseRevision` desatualizado no `PUT /routines/:id` |
+| `IDEMPOTENCY_CONFLICT` | 409 | Mesmo ID de sessão com payload diferente, ou conflito de unicidade |
+| `PAYLOAD_TOO_LARGE` | 413 | Upload acima do limite |
+| `RATE_LIMIT_EXCEEDED` | 429 | Limite de requisições excedido |
+| `INTERNAL_ERROR` | 500 / 503 | Erro inesperado ou banco indisponível |
+
+### 1.6 Paginação por cursor
+
+Listagens paginadas respondem no formato:
+
+```json
+{
+  "items": [],
+  "nextCursor": null
+}
+```
+
+```ts
+interface PaginatedResponse<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+```
+
+Regras:
+
+- `limit`: inteiro de **1 a 100**, padrão **20**.
+- `cursor`: string opaca. **Não parseie, não monte manualmente.** Envie exatamente o `nextCursor` recebido.
+- `nextCursor: null` indica última página.
+- **Não existe `total` nem `page`.** Para contadores, o frontend precisa manter os itens carregados ou pedir um endpoint novo.
+- Cursor inválido retorna `400 VALIDATION_ERROR`.
+- Ordenações são fixas por endpoint (documentadas abaixo).
+
+### 1.7 Convenções de dados
+
+| Tipo | Convenção |
+|---|---|
+| IDs | UUID em string. O backend aceita qualquer versão de UUID, mas o padrão do projeto é **UUID v4** |
+| Datas/horas | ISO-8601 em string. Respostas sempre em UTC com `Z` |
+| Cargas | número em **kg**, até 2 casas decimais. `0` é diferente de `null` |
+| Repetições/segundos | inteiros |
+| Campos opcionais | podem ser `null`; arrays sempre presentes, podendo ser `[]` |
+| Booleanos | `true`/`false` |
+| Enums | strings em maiúsculas |
+| Campos extras | rejeitados com `400` (`forbidNonWhitelisted`) |
+| Números em JSON | devem ser enviados como número, não string (`enableImplicitConversion: false`) |
+
+### 1.8 Limites de requisição (rate limit)
+
+| Rota | Limite padrão |
+|---|---|
+| Global | 120 req / 60 s por IP |
+| `POST /auth/register`, `/auth/login`, `/auth/refresh` | 60 req / 60 s |
+| `POST /invitations` | 30 req / 60 s |
+| `POST /invitations/accept` | 20 req / 60 s |
+| `GET /public/routines/:token` | 60 req / 60 s |
+
+Ao exceder: `429 RATE_LIMIT_EXCEEDED`. O frontend deve fazer backoff e evitar retry agressivo.
+
+---
+
+## 2. Enums
+
+```ts
+type UserRole = 'PERSONAL' | 'TRAINEE';
+
+type UserStatus = 'ACTIVE' | 'DISABLED';          // DISABLED não é exposto no MVP
+
+type ExerciseType = 'REPS' | 'TIME' | 'BODYWEIGHT';
+
+type ExerciseStatus = 'ACTIVE' | 'ARCHIVED';      // ARCHIVED ainda não é produzido pela API
+
+type MuscleRole = 'PRIMARY' | 'SECONDARY';
+
+type RoutineStatus = 'DRAFT' | 'ACTIVE' | 'ARCHIVED';
+// DRAFT: criada, ainda não liberada para execução
+// ACTIVE: aparece em GET /me/workouts
+// ARCHIVED: previsto no banco, mas ainda não existe endpoint para arquivar
+
+type PlannedSetType = 'WORK' | 'WARMUP';
+
+type WorkoutSessionStatus = 'COMPLETED';          // único status existente hoje
+
+type LinkStatus = 'ACTIVE' | 'ENDED';
+```
+
+Enums que existem no banco mas **não aparecem nas respostas** hoje:
+
+```ts
+type MediaStatus = 'ACTIVE' | 'DELETED';
+```
+
+> `RoutineStatus.ARCHIVED`, `ExerciseStatus.ARCHIVED` e `MediaStatus.DELETED` existem no banco, mas **nenhum endpoint os produz**. Não construa fluxo de arquivamento/exclusão ainda.
+
+---
+
+## 3. Modelos de resposta
+
+Os modelos abaixo refletem o JSON real. A versão completa em TypeScript está em [`contrato-frontend-v1.types.ts`](./contrato-frontend-v1.types.ts).
+
+### 3.1 Usuário e autenticação
+
+```ts
+interface AuthUserSummary {
+  id: string;
+  name: string;
+  email: string;
+  status: UserStatus;       // hoje sempre 'ACTIVE'
+  roles: UserRole[];        // não confie na ordem
+  createdAt: string;        // ISO
+}
+
+interface AuthSessionResponse {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: 'Bearer';
+  expiresIn: number;        // segundos
+  user: AuthUserSummary;
+}
+
+interface RefreshSessionResponse {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: 'Bearer';
+  expiresIn: number;
+}
+
+type UserProfile = AuthUserSummary;
+```
+
+> `expiresIn` é **duração em segundos**, não timestamp. Para saber a hora de expiração, calcule `Date.now() + expiresIn * 1000` no momento da resposta.
+
+### 3.2 Alunos, convites e vínculos
+
+```ts
+interface StudentListItem {
+  linkId: string;
+  studentId: string;
+  name: string;
+  acceptedAt: string;
+}
+
+interface PendingInvitation {
+  id: string;
+  expiresAt: string;
+  createdAt: string;
+}
+
+interface StudentListResponse extends PaginatedResponse<StudentListItem> {
+  pendingInvitations: PendingInvitation[]; // não paginado
+}
+
+interface InvitationCreated {
+  id: string;
+  token: string;            // aparece UMA vez, somente na criação
+  expiresAt: string;
+  createdAt: string;
+}
+
+interface InvitationAccepted {
+  linkId: string;
+  trainerId: string;
+  studentId: string;
+  status: 'ACTIVE';
+  acceptedAt: string;
+}
+
+interface StudentSummary {
+  id: string;
+  name: string;
+  linkId: string;
+  linkedAt: string;
+}
+
+interface EndLinkResponse {
+  ended: true;
+  endedAt: string;
+}
+```
+
+### 3.3 Exercícios
+
+```ts
+interface MuscleReference {
+  id: string;
+  name: string;
+  slug: string;
+  role: MuscleRole;
+}
+
+interface ExerciseMediaView {
+  id: string;
+  mimeType: string;
+  byteSize: number;
+  position: number;
+  source: string;
+  license: string;
+  attribution: string | null;
+}
+
+interface ExerciseView {
+  id: string;
+  ownerId: string | null;   // null = exercício global
+  isGlobal: boolean;        // atalho para ownerId === null
+  name: string;
+  instructions: string | null;
+  category: string;
+  exerciseType: ExerciseType;
+  status: ExerciseStatus;   // hoje sempre 'ACTIVE'
+  muscles: MuscleReference[];
+  media: ExerciseMediaView[];
+  createdAt: string;
+  updatedAt: string;
+}
+```
+
+> O `ExerciseView` **não inclui URL de mídia**. Para exibir imagem/vídeo, use `GET /media/:id` com o token.
+
+### 3.4 Rotinas
+
+```ts
+interface RoutineSummary {
+  id: string;
+  authorId: string;
+  traineeId: string;
+  name: string;
+  status: RoutineStatus;
+  revision: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface PlannedSetView {
+  id: string;
+  position: number;
+  type: PlannedSetType;
+  targetReps: number | null;
+  targetSeconds: number | null;
+  targetLoadKg: number | null; // kg, número
+}
+
+interface RoutineExerciseView {
+  id: string;               // id do item "workout_exercise"
+  exerciseId: string;
+  position: number;
+  restSeconds: number | null;
+  notes: string | null;
+  exercise: {
+    id: string;
+    name: string;
+    category: string;
+    exerciseType: ExerciseType;
+    instructions: string | null;
+  };
+  plannedSets: PlannedSetView[];
+}
+
+interface RoutineWorkoutView {
+  id: string;
+  name: string;
+  position: number;
+  exercises: RoutineExerciseView[];
+}
+
+interface RoutineDetail {
+  id: string;
+  authorId: string;
+  traineeId: string;
+  name: string;
+  status: RoutineStatus;
+  revision: number;
+  createdAt: string;
+  updatedAt: string;
+  workouts: RoutineWorkoutView[];
+}
+```
+
+> `RoutineDetail` não traz músculos, mídia, nome do autor nem nome do aluno. Para a tela de execução, use o **offline package**, que traz o exercício mais completo.
+
+### 3.5 Execução e sessões
+
+```ts
+interface AvailableWorkoutItem {
+  id: string;
+  name: string;
+  position: number;
+  routineId: string;
+  routineName: string;
+  routineRevision: number;
+  authorId: string;
+  exerciseCount: number;
+}
+
+interface ExerciseLastLoad {
+  loadKg: number | null;
+  reps: number | null;
+  durationSeconds: number | null;
+  recordedAt: string;
+}
+
+interface OfflinePackage {
+  fetchedAt: string;
+  routineId: string;
+  routineName: string;
+  routineRevision: number;
+  workout: {
+    id: string;
+    name: string;
+    position: number;
+    exercises: Array<{
+      id: string;             // id do item "workout_exercise"
+      exerciseId: string;
+      position: number;
+      restSeconds: number | null;
+      notes: string | null;
+      exercise: {
+        id: string;
+        name: string;
+        instructions: string | null;
+        category: string;
+        exerciseType: ExerciseType;
+        muscles: MuscleReference[];
+        media: Array<{
+          id: string;
+          mimeType: string;
+          byteSize: number;
+          position: number;
+        }>;
+      };
+      lastLoad: ExerciseLastLoad | null;
+      plannedSets: PlannedSetView[];
+    }>;
+  };
+}
+```
+
+Sessão registrada:
+
+```ts
+interface SessionSetView {
+  id: string;
+  plannedSetId: string | null;
+  position: number;
+  type: PlannedSetType;
+  reps: number | null;
+  loadKg: number | null;
+  durationSeconds: number | null;
+  completedAt: string | null;
+}
+
+interface SessionExerciseView {
+  id: string;
+  exerciseId: string | null; // pode virar null se o exercício for removido no futuro
+  nameSnapshot: string;
+  position: number;
+  sets: SessionSetView[];
+}
+
+interface WorkoutSessionView {
+  id: string;
+  traineeId: string;
+  routineId: string | null;
+  workoutId: string | null;
+  routineRevision: number | null;
+  workoutNameSnapshot: string;
+  startedAt: string;
+  finishedAt: string;
+  status: 'COMPLETED';
+  feedback: string | null;
+  createdAt: string;
+  exercises: SessionExerciseView[];
+}
+
+interface SubmitWorkoutSessionResponse extends WorkoutSessionView {
+  planUpdateAvailable: boolean;
+  currentRoutineRevision: number | null;
+}
+```
+
+> `planUpdateAvailable` e `currentRoutineRevision` **só aparecem na resposta do POST**. As listagens e o detalhe retornam apenas `WorkoutSessionView`.
+
+### 3.6 Histórico
+
+```ts
+interface ExerciseHistorySet {
+  id: string;
+  position: number;
+  type: PlannedSetType;
+  reps: number | null;
+  loadKg: number | null;
+  durationSeconds: number | null;
+  completedAt: string | null;
+}
+
+interface ExerciseHistoryEntry {
+  sessionExerciseId: string;
+  sessionId: string;
+  workoutNameSnapshot: string;
+  exerciseNameSnapshot: string;
+  startedAt: string;
+  finishedAt: string;
+  sets: ExerciseHistorySet[];
+}
+
+interface ExerciseHistoryResponse {
+  exercise: {
+    id: string;
+    name: string;
+    exerciseType: ExerciseType;
+  };
+  lastLoad: ExerciseLastLoad | null;
+  items: ExerciseHistoryEntry[];
+  nextCursor: string | null;
+}
+```
+
+### 3.7 Compartilhamento público
+
+```ts
+interface ShareLinkCreated {
+  id: string;
+  token: string;              // aparece UMA vez, somente na criação
+  expiresAt: string | null;   // null = sem expiração
+  createdAt: string;
+}
+
+interface PublicRoutine {
+  routineName: string;
+  revision: number;
+  workouts: Array<{
+    name: string;
+    position: number;
+    exercises: Array<{
+      name: string;
+      category: string;
+      exerciseType: ExerciseType;
+      position: number;
+      restSeconds: number | null;
+      notes: string | null;
+      plannedSets: Array<{
+        position: number;
+        type: PlannedSetType;
+        targetReps: number | null;
+        targetSeconds: number | null;
+        targetLoadKg: number | null;
+      }>;
+    }>;
+  }>;
+}
+```
+
+> O compartilhamento público **não expõe** IDs, autor, aluno, email, nomes de pessoas nem mídia. É uma projeção mínima e somente leitura.
+
+---
+
+## 4. Endpoints
+
+### 4.1 Visão geral
+
+> Com `AUTH_DISABLED=true`, a coluna **Auth** é informativa: `Bearer` não é exigido e a coluna **Papel** não bloqueia. A identidade usada é a do header `X-Dev-User-Id` ou do usuário dev padrão.
+
+| Método | Rota | Auth | Papel | Descrição |
+|---|---|---|---|---|
+| GET | `/health` | público | — | Liveness |
+| GET | `/health/ready` | público | — | Readiness + banco |
+| POST | `/auth/register` | público | — | Cria conta e emite sessão |
+| POST | `/auth/login` | público | — | Login |
+| POST | `/auth/refresh` | público | — | Rotaciona refresh token |
+| POST | `/auth/logout` | Bearer | qualquer | Revoga refresh token(s) |
+| GET | `/me` | Bearer | qualquer | Perfil do usuário |
+| GET | `/students` | Bearer | PERSONAL | Alunos ativos + convites pendentes |
+| POST | `/invitations` | Bearer | PERSONAL | Cria convite |
+| POST | `/invitations/accept` | Bearer | qualquer | Aceita convite |
+| DELETE | `/invitations/{id}` | Bearer | PERSONAL | Revoga convite |
+| GET | `/students/{id}` | Bearer | PERSONAL | Resumo do aluno |
+| DELETE | `/students/{id}/link` | Bearer | qualquer | Encerra vínculo |
+| GET | `/exercises` | Bearer | qualquer | Busca exercícios |
+| POST | `/exercises` | Bearer | qualquer | Cria exercício privado |
+| PATCH | `/exercises/{id}` | Bearer | qualquer | Edita exercício próprio |
+| POST | `/media` | Bearer | qualquer | Upload de mídia |
+| GET | `/media/{id}` | Bearer | qualquer | Download/stream de mídia |
+| GET | `/me/routines` | Bearer | qualquer | Rotinas do usuário como aluno |
+| POST | `/me/routines` | Bearer | qualquer | Cria rotina própria |
+| GET | `/students/{id}/routines` | Bearer | PERSONAL | Rotinas do personal para o aluno |
+| POST | `/students/{id}/routines` | Bearer | PERSONAL | Cria rotina para aluno |
+| GET | `/routines/{id}` | Bearer | qualquer | Detalhe da rotina |
+| PUT | `/routines/{id}` | Bearer | autor | Substitui rotina inteira |
+| POST | `/routines/{id}/activate` | Bearer | autor | Ativa rotina |
+| GET | `/me/workouts` | Bearer | qualquer | Treinos disponíveis para executar |
+| GET | `/me/workouts/{id}/offline-package` | Bearer | qualquer | Pacote offline |
+| POST | `/me/workout-sessions` | Bearer | qualquer | Envia sessão concluída |
+| GET | `/me/workout-sessions` | Bearer | qualquer | Lista sessões próprias |
+| GET | `/me/workout-sessions/{id}` | Bearer | qualquer | Detalhe de sessão própria |
+| GET | `/students/{id}/workout-sessions` | Bearer | PERSONAL | Sessões do aluno |
+| GET | `/me/exercises/{id}/history` | Bearer | qualquer | Histórico por exercício |
+| POST | `/routines/{id}/share-links` | Bearer | autor | Cria link público |
+| DELETE | `/routines/{id}/share-links/{linkId}` | Bearer | autor | Revoga link público |
+| GET | `/public/routines/{token}` | público | — | Lê rotina compartilhada |
+
+---
+
+### 4.2 Health
+
+#### `GET /health`
+
+```json
+{ "status": "ok", "timestamp": "2026-12-07T12:00:00.000Z" }
+```
+
+#### `GET /health/ready`
+
+```json
+{ "status": "ready", "database": "ok", "timestamp": "2026-12-07T12:00:00.000Z" }
+```
+
+Falha de banco: `503 INTERNAL_ERROR`.
+
+---
+
+### 4.3 Auth
+
+#### `POST /auth/register`
+
+**Request:**
+
+```json
+{
+  "name": "Ana Silva",
+  "email": "ana@opengym.local",
+  "password": "Str0ngP@ssw0rd!",
+  "roles": ["TRAINEE"]
+}
+```
+
+| Campo | Obrigatório | Regras |
+|---|---|---|
+| `name` | sim | 2–120 caracteres |
+| `email` | sim | email válido, máx. 255; normalizado para minúsculo |
+| `password` | sim | 8–128 caracteres |
+| `roles` | não | array com ao menos 1 item único; padrão `["TRAINEE"]`; aceita `PERSONAL` e `TRAINEE` |
+
+**Resposta 201:** `AuthSessionResponse`.
+
+Erros: `409 EMAIL_ALREADY_IN_USE`, `400 VALIDATION_ERROR`, `429 RATE_LIMIT_EXCEEDED`.
+
+> Não há verificação de email nem validação de credencial de personal trainer. Qualquer pessoa pode se cadastrar como `PERSONAL`.
+
+#### `POST /auth/login`
+
+```json
+{ "email": "ana@opengym.local", "password": "Str0ngP@ssw0rd!" }
+```
+
+**Resposta 200:** `AuthSessionResponse`.
+
+Erros: `401 INVALID_CREDENTIALS` (mesmo para email inexistente), `429`.
+
+#### `POST /auth/refresh`
+
+```json
+{ "refreshToken": "<token-opaco>" }
+```
+
+**Resposta 200:** `RefreshSessionResponse` (sem `user`).
+
+Erros: `401 UNAUTHORIZED`, `401 TOKEN_EXPIRED`, `401 REFRESH_TOKEN_REUSED`.
+
+#### `POST /auth/logout` — Bearer
+
+```json
+{ "refreshToken": "<token-opaco>" }
+```
+
+Body opcional. Se `refreshToken` for omitido, revoga **todas** as sessões ativas do usuário.
+
+**Resposta 200:**
+
+```json
+{ "success": true }
+```
+
+---
+
+### 4.4 Usuário
+
+#### `GET /me` — Bearer
+
+**Resposta 200:** `UserProfile`.
+
+---
+
+### 4.5 Alunos, convites e vínculos
+
+#### `GET /students` — Bearer + `PERSONAL`
+
+Query: `limit`, `cursor`.
+
+**Resposta 200:** `StudentListResponse`.
+
+```json
+{
+  "items": [
+    {
+      "linkId": "uuid",
+      "studentId": "uuid",
+      "name": "João Souza",
+      "acceptedAt": "2026-12-07T10:00:00.000Z"
+    }
+  ],
+  "nextCursor": null,
+  "pendingInvitations": [
+    {
+      "id": "uuid",
+      "expiresAt": "2026-12-14T10:00:00.000Z",
+      "createdAt": "2026-12-07T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+- `items`: ordenado por `acceptedAt` desc.
+- `pendingInvitations`: **não paginado**, ordenado por `createdAt` desc.
+
+#### `POST /invitations` — Bearer + `PERSONAL`
+
+```json
+{ "expiresInHours": 168 }
+```
+
+`expiresInHours`: opcional, inteiro 1–720; padrão 168h (7 dias).
+
+**Resposta 201:** `InvitationCreated`.
+
+> O `token` aparece **somente nesta resposta**. Não há endpoint para recuperá-lo. Se perder, crie outro convite.
+
+#### `POST /invitations/accept` — Bearer
+
+```json
+{ "token": "<token-do-convite>" }
+```
+
+**Resposta 200:** `InvitationAccepted`.
+
+- O usuário que aceita recebe automaticamente o papel `TRAINEE`, se ainda não tiver.
+- Não é idempotente: aceitar de novo retorna `409 INVITATION_ALREADY_USED`.
+- Erros: `404 INVITATION_INVALID`, `400 INVITATION_SELF_ACCEPT`, `409 INVITATION_ALREADY_USED`, `409 INVITATION_REVOKED`, `409 INVITATION_EXPIRED`, `409 LINK_ALREADY_EXISTS`.
+
+> Não existe endpoint para visualizar o convite antes de aceitar (nome do personal, etc.). O fluxo atual é: o aluno recebe o token por fora, cria conta/login e chama `accept`.
+
+#### `DELETE /invitations/{id}` — Bearer + `PERSONAL`
+
+**Resposta 200:**
+
+```json
+{ "revoked": true }
+```
+
+- Idempotente para convite já revogado.
+- `409 INVITATION_ALREADY_USED` se já foi aceito.
+- `404 NOT_FOUND` se não pertence ao personal.
+
+#### `GET /students/{id}` — Bearer + `PERSONAL`
+
+**Resposta 200:** `StudentSummary`.
+
+- `404 NOT_FOUND` se o aluno não existe ou o vínculo não está ativo.
+
+#### `DELETE /students/{id}/link` — Bearer
+
+O `{id}` é o **outro lado do vínculo**:
+
+- Chamado pelo personal: `{id}` = id do aluno.
+- Chamado pelo aluno: `{id}` = id do personal.
+
+**Resposta 200:** `EndLinkResponse`.
+
+- Não é idempotente: encerrar de novo retorna `404 NOT_FOUND`.
+- Encerrar o vínculo faz o personal perder acesso imediato a perfil, rotinas e sessões do aluno.
+- O aluno mantém suas sessões registradas.
+- Rotinas autorais do personal deixam de ficar disponíveis para o aluno.
+
+---
+
+### 4.6 Exercícios
+
+#### `GET /exercises` — Bearer
+
+Query:
+
+| Parâmetro | Tipo | Regras |
+|---|---|---|
+| `limit` | int | 1–100, padrão 20 |
+| `cursor` | string | cursor opaco |
+| `q` | string | busca em nome e instruções, máx. 100, case-insensitive |
+| `category` | string | máx. 80; o servidor aplica `trim().toLowerCase()` |
+| `exerciseType` | enum | `REPS`, `TIME`, `BODYWEIGHT` |
+| `muscle` | string | slug do músculo, máx. 80 |
+| `scope` | enum | `all` (padrão), `global`, `mine` |
+
+**Resposta 200:** `PaginatedResponse<ExerciseView>`, ordenado por `name` asc.
+
+Regras de visibilidade:
+
+- `all`: globais (`ownerId: null`) + privados do próprio usuário.
+- `global`: apenas globais.
+- `mine`: apenas do próprio usuário.
+- Apenas exercícios `ACTIVE`.
+- **O aluno não vê exercícios privados do personal na biblioteca**, mesmo vinculado. Eles aparecem na rotina e no offline package.
+
+#### `POST /exercises` — Bearer
+
+```json
+{
+  "name": "Agachamento Búlgaro",
+  "instructions": "Mantenha o tronco estável.",
+  "category": "legs",
+  "exerciseType": "REPS",
+  "muscles": [
+    { "muscleId": "uuid", "role": "PRIMARY" }
+  ],
+  "mediaIds": ["uuid"]
+}
+```
+
+| Campo | Obrigatório | Regras |
+|---|---|---|
+| `name` | sim | 2–150 |
+| `instructions` | não | máx. 4000 |
+| `category` | sim | 2–80; salvo em minúsculo |
+| `exerciseType` | sim | enum |
+| `muscles` | não | sem IDs duplicados; todos os músculos precisam existir |
+| `mediaIds` | não | UUIDs únicos; mídia precisa existir, estar ativa e ser global ou do próprio usuário; a ordem define `position` |
+
+**Resposta 201:** `ExerciseView`.
+
+> Hoje **não existe `GET /muscles`**. Para montar o formulário de exercício com músculos, o frontend precisa obter os IDs de músculo a partir de respostas de exercícios existentes. O seed usa 10 músculos, mas nem todos aparecem em exercícios do seed. Isso está listado como lacuna bloqueante no documento de revisão.
+
+#### `PATCH /exercises/{id}` — Bearer
+
+Body: todos os campos de criação, todos opcionais.
+
+Semântica importante:
+
+- Omitir um campo = manter.
+- Enviar `muscles` ou `mediaIds` = **substituir a lista inteira**.
+- Enviar `[]` = limpar a lista.
+- Enviar `instructions: ""` = limpar instruções.
+- `category` é salvo em minúsculo.
+- Não é possível alterar `status`, `ownerId` nem arquivar/excluir.
+
+**Resposta 200:** `ExerciseView`.
+
+Erros:
+
+- `403 FORBIDDEN` ao tentar editar exercício global (`isGlobal: true`).
+- `404 NOT_FOUND` se não existe ou não é do usuário.
+
+> Não existe `GET /exercises/{id}`. O detalhe pode ser obtido pela listagem ou pelo objeto embutido em rotina/offline package.
+
+---
+
+### 4.7 Mídia
+
+#### `POST /media` — Bearer
+
+`multipart/form-data`:
+
+| Campo | Obrigatório | Regras |
+|---|---|---|
+| `file` | sim | JPEG, PNG, WEBP ou MP4; validado por magic bytes; máx. 10 MB por padrão |
+| `source` | não | máx. 120; padrão `user_upload` |
+| `license` | não | máx. 120; padrão `proprietary` |
+| `attribution` | não | máx. 255 |
+
+**Resposta 201:**
+
+```json
+{
+  "id": "uuid",
+  "mimeType": "image/png",
+  "byteSize": 12345,
+  "source": "user_upload",
+  "license": "proprietary",
+  "attribution": null,
+  "createdAt": "2026-12-07T12:00:00.000Z"
+}
+```
+
+Erros: `400 VALIDATION_ERROR` (arquivo vazio, tipo inválido, extensão inválida), `413 PAYLOAD_TOO_LARGE`.
+
+#### `GET /media/{id}` — Bearer
+
+Resposta: **binário**, não JSON.
+
+Headers de resposta:
+
+- `Content-Type`
+- `Content-Length`
+- `Content-Disposition: inline`
+- `X-Content-Type-Options: nosniff`
+- `Cache-Control: private, max-age=3600`
+
+Regras de acesso:
+
+- Mídia global (`ownerId: null`) ou do próprio usuário: liberada.
+- Aluno com vínculo ativo pode acessar mídia privada do personal **se** ela estiver anexada a um exercício dentro de uma rotina que o personal criou para esse aluno.
+- Caso contrário: `404 NOT_FOUND`.
+
+> **Atenção para o frontend:** como exige `Authorization`, não dá para usar a URL direto em `<img src>`. Use `fetch` com Bearer + `URL.createObjectURL(blob)` (e revogue a URL depois), ou solicite ao backend uma estratégia de URL assinada.  
+> Também **não há suporte a HTTP Range** hoje, então seek de vídeo pode não funcionar bem.
+
+---
+
+### 4.8 Rotinas
+
+#### `GET /me/routines` — Bearer
+
+Query: `limit`, `cursor`.
+
+**Resposta 200:** `PaginatedResponse<RoutineSummary>`, ordenado por `createdAt` desc.
+
+O que retorna:
+
+- Rotinas em que o usuário é `traineeId`.
+- Inclui rotinas próprias (`authorId === traineeId`).
+- Inclui rotinas de personal com vínculo **ativo**.
+- **Não inclui** rotinas que o usuário (personal) criou para outros alunos. Para isso, use `GET /students/{id}/routines`.
+- Retorna **todos os status**, inclusive `DRAFT` e `ARCHIVED`.
+- Não há filtro por status, nome ou aluno.
+
+> Hoje um aluno vinculado consegue listar e ler rotinas `DRAFT` do personal. Isso está registrado como correção pendente no documento de revisão.
+
+#### `POST /me/routines` — Bearer
+
+Cria rotina em que autor e aluno são o próprio usuário.
+
+```json
+{
+  "name": "Hipertrofia ABC",
+  "workouts": [
+    {
+      "name": "Treino A",
+      "position": 1,
+      "exercises": [
+        {
+          "exerciseId": "uuid",
+          "position": 1,
+          "restSeconds": 90,
+          "notes": "Controlar a fase excêntrica.",
+          "plannedSets": [
+            {
+              "position": 1,
+              "type": "WORK",
+              "targetReps": 10,
+              "targetSeconds": null,
+              "targetLoadKg": 40
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `name`: 2–150.
+- `workouts`: opcional na criação; pode ser `[]`.
+- A rotina nasce com `status: "DRAFT"` e `revision: 1`.
+
+**Resposta 201:** `RoutineDetail`.
+
+#### `GET /students/{id}/routines` — Bearer + `PERSONAL`
+
+Lista rotinas **autorais do personal** para o aluno vinculado. Query: `limit`, `cursor`.
+
+**Resposta 200:** `PaginatedResponse<RoutineSummary>`.
+
+- `404 NOT_FOUND` se não há vínculo ativo.
+
+#### `POST /students/{id}/routines` — Bearer + `PERSONAL`
+
+Mesmo body de `POST /me/routines`, mas `authorId` = personal e `traineeId` = aluno.
+
+**Resposta 201:** `RoutineDetail` com `status: "DRAFT"`.
+
+- `404 NOT_FOUND` se não há vínculo ativo.
+- Exercícios referenciados precisam ser visíveis ao **autor** (personal): globais ou privados dele.
+
+#### `GET /routines/{id}` — Bearer
+
+**Resposta 200:** `RoutineDetail`.
+
+Acesso permitido se:
+
+- o requisitante é o autor; ou
+- o requisitante é o aluno e existe vínculo ativo com o autor.
+
+Caso contrário: `404 NOT_FOUND`.
+
+> Hoje não há restrição por status: `DRAFT` também é legível pelo aluno vinculado.
+
+#### `PUT /routines/{id}` — Bearer (somente autor)
+
+Substitui a rotina inteira com controle de concorrência otimista.
+
+```json
+{
+  "baseRevision": 1,
+  "name": "Hipertrofia ABC - Fase 2",
+  "workouts": [
+    {
+      "id": "uuid-opcional-do-workout-existente",
+      "name": "Treino A",
+      "position": 1,
+      "exercises": [
+        {
+          "exerciseId": "uuid",
+          "position": 1,
+          "restSeconds": 90,
+          "notes": null,
+          "plannedSets": [
+            { "position": 1, "type": "WORK", "targetReps": 12, "targetLoadKg": 45 }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+Regras:
+
+- `baseRevision` deve ser a revisão atual conhecida pelo cliente.
+- `workouts` é obrigatório (pode ser `[]`, o que remove todos os treinos).
+- `workout.id` existente pode ser enviado para preservar o ID. Se omitido, o backend tenta preservar pelo mesmo `position`.
+- `positions` devem ser únicas dentro do pai:
+  - workout por rotina;
+  - exercício por workout;
+  - série planejada por exercício.
+- A operação **substitui o grafo inteiro**: treinos/exercícios/séries não enviados são removidos.
+- `revision` incrementa em 1.
+
+**Resposta 200:** `RoutineDetail` atualizado.
+
+Erros:
+
+- `409 ROUTINE_REVISION_CONFLICT` com `details.currentRevision` → refazer o fetch e reaplicar a edição.
+- `403 FORBIDDEN` se o aluno tentar editar rotina do personal (com vínculo ativo).
+- `404 NOT_FOUND` se sem acesso.
+- `400 VALIDATION_ERROR` para posições duplicadas ou exercícios indisponíveis.
+
+> **Importante para edição:** o backend apaga e recria os workouts. Sessões antigas têm `workoutId` setado para `NULL` pelo `ON DELETE SET NULL`; o snapshot textual permanece. Envie os `id` dos workouts existentes para manter o mesmo identificador em pacotes/novas sessões — isso **não** religa sessões antigas.
+
+#### `POST /routines/{id}/activate` — Bearer (somente autor)
+
+**Resposta 200:**
+
+```json
+{
+  "id": "uuid",
+  "status": "ACTIVE",
+  "revision": 1,
+  "updatedAt": "2026-12-07T12:00:00.000Z"
+}
+```
+
+- Não incrementa `revision`.
+- Não valida se a rotina tem treinos. Uma rotina vazia pode ser ativada.
+- Não existe endpoint para arquivar/desarquivar.
+
+---
+
+### 4.9 Execução de treinos
+
+#### `GET /me/workouts` — Bearer
+
+Lista treinos de rotinas `ACTIVE` atribuídas ao usuário (próprias ou de personal com vínculo ativo).
+
+Query: `limit`, `cursor`.
+
+**Resposta 200:** `PaginatedResponse<AvailableWorkoutItem>`, ordenado por `position` asc.
+
+#### `GET /me/workouts/{id}/offline-package` — Bearer
+
+**Resposta 200:** `OfflinePackage`.
+
+- Requer que a rotina seja do usuário, esteja `ACTIVE` e, se for de personal, o vínculo esteja ativo.
+- Traz plano completo, revisão, mídia (IDs/metadados) e `lastLoad` por exercício.
+- `lastLoad` é a última série `WORK` registrada (ou a primeira série disponível), não necessariamente o recorde pessoal.
+- `media` traz apenas IDs/metadados; baixe cada mídia via `GET /media/:id`.
+
+Erros: `404 NOT_FOUND` se o treino não existe, não é do usuário, a rotina não está ativa ou o vínculo foi encerrado.
+
+#### `POST /me/workout-sessions` — Bearer
+
+Envio idempotente de sessão concluída.
+
+```json
+{
+  "id": "uuid-gerado-no-cliente",
+  "workoutId": "uuid",
+  "routineRevision": 1,
+  "workoutNameSnapshot": "Treino A",
+  "startedAt": "2026-12-07T10:00:00.000Z",
+  "finishedAt": "2026-12-07T10:45:00.000Z",
+  "feedback": "Treino concluído",
+  "exercises": [
+    {
+      "id": "uuid-gerado-no-cliente",
+      "exerciseId": "uuid",
+      "nameSnapshot": "Agachamento",
+      "position": 1,
+      "sets": [
+        {
+          "id": "uuid-gerado-no-cliente",
+          "plannedSetId": "uuid-ou-null",
+          "position": 1,
+          "type": "WORK",
+          "reps": 10,
+          "loadKg": 52.5,
+          "durationSeconds": null,
+          "completedAt": "2026-12-07T10:10:00.000Z"
+        }
+      ]
+    }
+  ]
+}
+```
+
+Regras:
+
+| Campo | Obrigatório | Regras |
+|---|---|---|
+| `id` | sim | UUID gerado pelo cliente; chave de idempotência |
+| `workoutId` | sim | treino existente do usuário |
+| `routineRevision` | sim | inteiro ≥ 1; use a revisão do offline package |
+| `workoutNameSnapshot` | sim | 1–150 |
+| `startedAt` / `finishedAt` | sim | ISO date-time; `finishedAt >= startedAt` |
+| `feedback` | não | máx. 2000 |
+| `exercises` | sim | ao menos 1; IDs e posições únicos |
+| `exercises[].sets` | sim | ao menos 1 por exercício; IDs e posições únicos |
+| `sets[].type` | sim | `WORK` ou `WARMUP` |
+| `sets[].reps` | não | inteiro 0–10000 |
+| `sets[].loadKg` | não | número 0–5000, até 2 casas |
+| `sets[].durationSeconds` | não | inteiro 0–86400 |
+| `sets[].completedAt` | não | ISO date-time; se omitido, o servidor grava `finishedAt` |
+| `sets[].plannedSetId` | não | UUID; hoje o backend só verifica se existe, não se pertence ao treino |
+
+**Idempotência:**
+
+- Primeiro envio: **201** com sessão criada.
+- Reenvio com o **mesmo payload canônico**: **200** com a sessão existente.
+- Mesmo `id` com payload diferente: **409 IDEMPOTENCY_CONFLICT**.
+- Mesmo `id` de outro usuário: **409 IDEMPOTENCY_CONFLICT**, sem vazar dados.
+- O hash considera timestamps normalizados, `feedback`, exercícios e séries. **Reenvie exatamente o mesmo payload** (mesmos campos, mesma decisão de omitir/`null` em `completedAt`).
+- Se o vínculo com o personal foi encerrado: **403 LINK_REVOKED** (preserve os dados locais e mostre uma ação de resolução).
+- Se o treino foi removido por edição da rotina: **404 NOT_FOUND** (trate como plano indisponível).
+
+**Resposta 201/200:** `SubmitWorkoutSessionResponse`.
+
+```json
+{
+  "id": "uuid",
+  "traineeId": "uuid",
+  "routineId": "uuid",
+  "workoutId": "uuid",
+  "routineRevision": 1,
+  "workoutNameSnapshot": "Treino A",
+  "startedAt": "2026-12-07T10:00:00.000Z",
+  "finishedAt": "2026-12-07T10:45:00.000Z",
+  "status": "COMPLETED",
+  "feedback": "Treino concluído",
+  "createdAt": "2026-12-07T10:45:01.000Z",
+  "exercises": [],
+  "planUpdateAvailable": true,
+  "currentRoutineRevision": 2
+}
+```
+
+> `planUpdateAvailable: true` indica que a rotina mudou desde o pacote baixado. Ofereça “atualizar plano”.
+
+#### `GET /me/workout-sessions` — Bearer
+
+Query: `limit`, `cursor`.
+
+**Resposta 200:** `PaginatedResponse<WorkoutSessionView>`, ordenado por `startedAt` desc.
+
+> A listagem retorna o detalhe completo (exercícios e séries) de cada sessão. Com `limit=100`, o payload pode ficar pesado.
+
+#### `GET /me/workout-sessions/{id}` — Bearer
+
+**Resposta 200:** `WorkoutSessionView`.
+
+`404 NOT_FOUND` se não é do usuário.
+
+#### `GET /students/{id}/workout-sessions` — Bearer + `PERSONAL`
+
+**Resposta 200:** `PaginatedResponse<WorkoutSessionView>`.
+
+`404 NOT_FOUND` se não há vínculo ativo.
+
+---
+
+### 4.10 Histórico por exercício
+
+#### `GET /me/exercises/{id}/history` — Bearer
+
+Query: `limit`, `cursor`.
+
+**Resposta 200:** `ExerciseHistoryResponse`, ordenado por `startedAt` desc.
+
+Regras de acesso:
+
+- Exercício global: liberado.
+- Exercício do próprio usuário: liberado.
+- Exercício privado de outro: liberado apenas se o usuário já executou esse exercício no próprio histórico.
+- Caso contrário: `404 NOT_FOUND`.
+
+> `lastLoad` é a última carga registrada, não o recorde. A resposta traz todas as séries de cada execução.
+
+---
+
+### 4.11 Compartilhamento público
+
+#### `POST /routines/{id}/share-links` — Bearer (somente autor)
+
+```json
+{ "expiresInHours": 168 }
+```
+
+`expiresInHours`: opcional, 1–8760; se omitido, o link **não expira**.
+
+**Resposta 201:** `ShareLinkCreated`.
+
+> O `token` aparece **somente nesta resposta**. Não existe endpoint para listar links de uma rotina. Se perder, crie outro.
+
+#### `DELETE /routines/{id}/share-links/{linkId}` — Bearer (somente autor)
+
+**Resposta 200:**
+
+```json
+{ "revoked": true }
+```
+
+Idempotente para link já revogado. `404 NOT_FOUND` se não pertence à rotina/usuário.
+
+#### `GET /public/routines/{token}` — público
+
+**Resposta 200:** `PublicRoutine`.
+
+- Sem `Authorization`.
+- Retorna `404 NOT_FOUND` para token inválido, expirado, revogado, rotina indisponível ou vínculo encerrado.
+- Headers: `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
+- Projeção mínima: sem IDs, sem autor, sem aluno, sem emails, sem mídia.
+
+> Hoje o link público não verifica o status da rotina: uma rotina `DRAFT` também pode ser lida publicamente se o link for criado. Correção registrada no documento de revisão.
+
+---
+
+## 5. Fluxos recomendados
+
+### 5.1 Aluno solo
+
+1. `POST /auth/register` com `roles: ["TRAINEE"]`.
+2. `GET /exercises?scope=all` para montar a biblioteca.
+3. `POST /me/routines` com os treinos.
+4. `PUT /routines/{id}` para editar (usar `baseRevision`).
+5. `POST /routines/{id}/activate`.
+6. `GET /me/workouts` → escolher treino.
+7. `GET /me/workouts/{id}/offline-package` → baixar e cachear.
+8. Executar offline gerando UUIDs de sessão/exercício/série.
+9. `POST /me/workout-sessions` (com retry do mesmo payload).
+10. `GET /me/workout-sessions` e `GET /me/exercises/{id}/history` para histórico.
+
+### 5.2 Personal + aluno
+
+1. Personal se cadastra com `roles: ["PERSONAL"]`.
+2. `POST /invitations` → copiar `token` (exibido uma vez).
+3. Enviar token ao aluno por fora do app.
+4. Aluno se cadastra/loga e chama `POST /invitations/accept`.
+5. Personal usa `GET /students` para ver alunos e convites pendentes.
+6. Personal cria rotina via `POST /students/{id}/routines` (`DRAFT`).
+7. Personal edita via `PUT /routines/{id}` e ativa via `POST /routines/{id}/activate`.
+8. Aluno usa `GET /me/workouts` e segue o fluxo de execução.
+9. Personal acompanha via `GET /students/{id}/workout-sessions`.
+10. Qualquer lado encerra com `DELETE /students/{id}/link`.
+
+### 5.3 Convite e vínculo — regras de UI
+
+- O token do convite é **single-use** e exibido uma única vez.
+- Não há preview do convite; o aluno precisa estar logado para aceitar.
+- Não há endpoint para o aluno listar seus personais nem obter o nome do personal.
+- Após encerrar o vínculo, o personal perde acesso; o aluno mantém sessões.
+- Convites pendentes não são paginados.
+
+### 5.4 Execução offline — regras de UI
+
+- Guarde o pacote offline com `routineRevision`.
+- Gere UUID v4 no cliente para `session.id`, `exercise.id` e `set.id`.
+- Ao reenviar, reuse **exatamente** o mesmo payload e os mesmos IDs.
+- Se receber `403 LINK_REVOKED`: não descarte a sessão; ofereça exportar/retentar após resolver o vínculo.
+- Se receber `404`: o treino não está mais disponível (provavelmente removido em uma edição de rotina). Preserve os dados locais e permita registrar como sessão avulsa no futuro (funcionalidade ainda inexistente).
+- Se `planUpdateAvailable: true`: atualize o pacote e avise o usuário.
+- `completedAt` omitido vira `finishedAt`; se enviar, use o horário real da série.
+
+### 5.5 Compartilhamento
+
+- `POST /routines/{id}/share-links` → copiar `token` e montar a URL pública no frontend.
+- Não existe endpoint de listagem; guarde `id` e `token` se quiser gerenciar.
+- Revogar usa `linkId`, não o token.
+- Link sem `expiresInHours` não expira.
+- A página pública é somente leitura e sem mídia/pessoas.
+
+---
+
+## 6. Regras de negócio e limites
+
+### 6.1 Limites de campos
+
+| Campo | Limite |
+|---|---|
+| Nome de usuário | 2–120 |
+| Email | máx. 255 |
+| Senha | 8–128 |
+| Nome de exercício | 2–150 |
+| Instruções de exercício | máx. 4000 |
+| Categoria | 2–80 |
+| Nome de rotina | 2–150 |
+| Nome de treino | 1–150 |
+| Notas de exercício no treino | máx. 1000 |
+| Feedback de sessão | máx. 2000 |
+| `restSeconds` | 0–3600 |
+| `targetReps` | 1–1000 |
+| `targetSeconds` | 1–86400 |
+| `targetLoadKg` | 0–5000, 2 casas |
+| `reps` executadas | 0–10000 |
+| `loadKg` executado | 0–5000, 2 casas |
+| `durationSeconds` executado | 0–86400 |
+| Posição de workout | 1–100 |
+| Posição de exercício | 1–200 |
+| Posição de série planejada | 1–100 |
+| Posição de série executada | 1–100 |
+| `expiresInHours` de convite | 1–720 |
+| `expiresInHours` de share link | 1–8760 |
+| Upload | 10 MB padrão |
+| Paginação | 1–100, padrão 20 |
+
+### 6.2 Regras que o frontend deve respeitar
+
+- **Não envie campos extras.** O backend rejeita com `400`.
+- **Não envie números como string.**
+- **Datas sempre ISO-8601.** Para timestamps, prefira UTC.
+- **Cargas são kg.** Não há conversão para lb.
+- **`null` e `0` são diferentes.**
+- **`type` de série planejada é obrigatório no payload**, mesmo o banco tendo default.
+- **`plannedSets` é obrigatório dentro de exercício de rotina**, mas pode ser `[]`.
+- **`exercises` é obrigatório dentro de workout.**
+- **`workouts` é opcional na criação e obrigatório no PUT.**
+- **Posições são únicas dentro do pai.**
+- **`baseRevision` é obrigatório no PUT.**
+- **Sessões são imutáveis**; não há edição/exclusão.
+- **Sessões não têm status `IN_PROGRESS`**; o progresso é local até o envio.
+- **O backend não valida coerência entre `exerciseType` e campos** (ex.: `TIME` com `targetReps`). A UX deve orientar.
+- **O backend não valida se o exercício pertence ao workout** no envio da sessão; ele valida visibilidade do exercício. A UX deve enviar apenas o que veio do pacote.
+- **`plannedSetId` inválido é silenciosamente convertido em `null`** no envio (se não existir). Se existir em outro treino, hoje é aceito; correção pendente.
+
+### 6.3 Semântica de erros para UX
+
+| Cenário | HTTP/código | Ação de UI |
+|---|---|---|
+| Não autenticado / token inválido | 401 `UNAUTHORIZED` | Tentar refresh; se falhar, login |
+| Refresh reusado/expirado | 401 `REFRESH_TOKEN_REUSED` / `TOKEN_EXPIRED` | Logout local |
+| Sem papel PERSONAL | 403 `FORBIDDEN` | Esconder área de personal |
+| Recurso de outro usuário | 404 `NOT_FOUND` | Tratar como “não encontrado”, não como bug |
+| Vínculo encerrado durante offline | 403 `LINK_REVOKED` | Preservar sessão local e orientar |
+| Revisão desatualizada | 409 `ROUTINE_REVISION_CONFLICT` | Refetch + reaplicar edição |
+| Sessão já enviada com mesmo payload | 200 | Sucesso silencioso/idempotente |
+| Sessão com mesmo ID e payload diferente | 409 `IDEMPOTENCY_CONFLICT` | Não reenviar; gerar novo ID ou investigar |
+| Payload inválido | 400 `VALIDATION_ERROR` | Exibir `details.issues` |
+| Limite de requisições | 429 | Backoff exponencial |
+| Arquivo grande | 413 | Validar tamanho antes do upload |
+| Banco indisponível | 503 | Tela de indisponibilidade |
+
+---
+
+## 7. Lacunas e decisões pendentes
+
+As lacunas abaixo **não impedem começar o frontend**, mas precisam de decisão antes de telas específicas.
+
+1. **Lista de músculos:** não existe `GET /muscles`. O formulário de exercício não consegue obter todos os IDs (ex.: panturrilha não aparece em nenhum exercício do seed).
+2. **Lista de categorias:** categoria é string livre; não há endpoint de categorias.
+3. **Detalhe de exercício:** não existe `GET /exercises/{id}`.
+4. **Dados do personal para o aluno:** não existe `GET /me/trainers` nem nome do personal nas respostas; o aluno só tem `trainerId` após aceitar o convite.
+5. **Preview de convite:** não há endpoint para mostrar “Personal X te convidou” antes de aceitar.
+6. **Listagem de share links:** não há `GET /routines/{id}/share-links`; o token só aparece na criação.
+7. **Arquivar/excluir rotina, exercício e mídia:** enums existem, endpoints não.
+8. **Sessão em andamento / editar / excluir sessão:** não existe; sessões são imutáveis.
+9. **Filtros de histórico:** não há filtro por data, treino ou período nas listagens de sessões e histórico.
+10. **Contagem total:** paginação não retorna `total`.
+11. **Entrega de mídia:** definir URL assinada, proxy autenticado ou download via blob; e suporte a Range para vídeo.
+12. **Rotina DRAFT visível ao aluno:** decidir se deve ser ocultada até ativação.
+13. **Share link de rotina DRAFT:** decidir se deve ser bloqueado.
+14. **Ativar rotina vazia:** decidir se deve ser proibido.
+15. **Validação de coerência do exercício:** decidir se o backend deve validar `exerciseType` × campos.
+16. **`plannedSetId` de outro treino:** corrigir validação de escopo.
+17. **Erros por campo:** evoluir `details.issues` para incluir chave do campo.
+18. **Unidade de carga:** hoje só kg; decidir se haverá preferência lb.
+19. **RPE/RIR, notas por série, distância/tempo:** não existem no contrato atual.
+20. **Cadastro como PERSONAL:** decidir se precisa de verificação/aprovação.
+
+---
+
+## 8. Checklist de integração para o frontend
+
+- [ ] Guardar `accessToken`, `refreshToken` e calcular expiração local.
+- [ ] Implementar refresh automático em `401` com rotação dos dois tokens.
+- [ ] Limpar sessão em `REFRESH_TOKEN_REUSED` / `TOKEN_EXPIRED`.
+- [ ] Enviar `Authorization: Bearer` em todas as rotas protegidas.
+- [ ] Propagar/gerar `X-Request-Id` e exibir em tela de erro/suporte.
+- [ ] Tratar 404 como “sem acesso” em recursos de outros usuários.
+- [ ] Tratar 403 `LINK_REVOKED` de forma especial no envio offline.
+- [ ] Usar cursor opaco; nunca montar cursor manualmente.
+- [ ] Implementar “carregar mais” com `nextCursor`.
+- [ ] Gerar UUID v4 para IDs de sessão/exercício/série.
+- [ ] Reenviar sessão com o mesmo payload em caso de falha de rede.
+- [ ] Persistir o pacote offline com `routineRevision`.
+- [ ] Baixar mídia autenticada via `fetch` + blob.
+- [ ] Respeitar `isGlobal` para esconder edição de exercício.
+- [ ] Respeitar papéis (`PERSONAL`) para esconder áreas de personal.
+- [ ] Não enviar campos extras.
+- [ ] Validar limites localmente antes de enviar.
+- [ ] Exibir `422`? Não: o backend usa `400` para validação.
+- [ ] Fazer backoff em `429`.
+- [ ] Não assumir ordem de `roles`.
+- [ ] Não assumir que listas vêm completas: paginar.
+- [ ] Não usar URL de mídia direto em `<img>`.
+- [ ] Tratar `completedAt` omitido como `finishedAt` no servidor.
+
+---
+
+## 9. Exemplo completo de rotina
+
+```json
+{
+  "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "authorId": "8a1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+  "traineeId": "8a1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+  "name": "Hipertrofia ABC",
+  "status": "ACTIVE",
+  "revision": 2,
+  "createdAt": "2026-12-07T10:00:00.000Z",
+  "updatedAt": "2026-12-07T11:00:00.000Z",
+  "workouts": [
+    {
+      "id": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
+      "name": "Treino A",
+      "position": 1,
+      "exercises": [
+        {
+          "id": "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f",
+          "exerciseId": "10000000-0000-4000-8000-000000000001",
+          "position": 1,
+          "restSeconds": 90,
+          "notes": "Controlar a fase excêntrica.",
+          "exercise": {
+            "id": "10000000-0000-4000-8000-000000000001",
+            "name": "Agachamento Livre",
+            "category": "legs",
+            "exerciseType": "REPS",
+            "instructions": "Pés na largura dos ombros..."
+          },
+          "plannedSets": [
+            {
+              "id": "3d4e5f6a-7b8c-4d9e-0f1a-2b3c4d5e6f7a",
+              "position": 1,
+              "type": "WORK",
+              "targetReps": 10,
+              "targetSeconds": null,
+              "targetLoadKg": 40.5
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+---
+
+## 10. Exemplo completo de projeção pública
+
+```json
+{
+  "routineName": "Hipertrofia ABC",
+  "revision": 2,
+  "workouts": [
+    {
+      "name": "Treino A",
+      "position": 1,
+      "exercises": [
+        {
+          "name": "Agachamento Livre",
+          "category": "legs",
+          "exerciseType": "REPS",
+          "position": 1,
+          "restSeconds": 90,
+          "notes": "Controlar a fase excêntrica.",
+          "plannedSets": [
+            {
+              "position": 1,
+              "type": "WORK",
+              "targetReps": 10,
+              "targetSeconds": null,
+              "targetLoadKg": 40.5
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+---
+
+## 11. Referências
+
+- `apps/api/openapi.json` — OpenAPI exportado (request bodies tipados; respostas de sucesso sem schema).
+- `docs/insomnia/opengym-insomnia.json` — coleção com todas as 35 operações.
+- `docs/decisions/0001-architecture-decisions.md` — decisões arquiteturais (idempotência, versionamento, vínculo, mídia).
+- `docs/revisao-funcionalidades.md` — revisão técnica completa, riscos e recomendações.
+- `packages/domain/src/index.ts` — enums e códigos de erro compartilhados.

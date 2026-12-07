@@ -1,0 +1,137 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { PlannedSetType } from '@prisma/client';
+import { Type } from 'class-transformer';
+import {
+  ArrayMinSize,
+  IsArray,
+  IsDateString,
+  IsEnum,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+  ValidateNested,
+} from 'class-validator';
+
+export class SubmitSessionSetDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  id!: string;
+
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  @IsOptional()
+  @IsUUID()
+  plannedSetId?: string | null;
+
+  @ApiProperty({ example: 1, minimum: 1 })
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  position!: number;
+
+  @ApiProperty({ enum: PlannedSetType, default: PlannedSetType.WORK })
+  @IsEnum(PlannedSetType)
+  type!: PlannedSetType;
+
+  @ApiPropertyOptional({ example: 10, minimum: 0, nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  reps?: number | null;
+
+  @ApiPropertyOptional({ example: 40, minimum: 0, nullable: true })
+  @IsOptional()
+  @IsNumber({ allowInfinity: false, allowNaN: false, maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(5000)
+  loadKg?: number | null;
+
+  @ApiPropertyOptional({ example: null, minimum: 0, nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(86400)
+  durationSeconds?: number | null;
+
+  @ApiPropertyOptional({ format: 'date-time', nullable: true })
+  @IsOptional()
+  @IsDateString()
+  completedAt?: string | null;
+}
+
+export class SubmitSessionExerciseDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  id!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  exerciseId!: string;
+
+  @ApiProperty({ example: 'Agachamento' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(150)
+  nameSnapshot!: string;
+
+  @ApiProperty({ example: 1, minimum: 1 })
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  position!: number;
+
+  @ApiProperty({ type: [SubmitSessionSetDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => SubmitSessionSetDto)
+  sets!: SubmitSessionSetDto[];
+}
+
+export class SubmitWorkoutSessionDto {
+  @ApiProperty({ format: 'uuid', description: 'Client-generated UUID for idempotent submission' })
+  @IsUUID()
+  id!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  workoutId!: string;
+
+  @ApiProperty({ example: 1, minimum: 1 })
+  @IsInt()
+  @Min(1)
+  routineRevision!: number;
+
+  @ApiProperty({ example: 'Treino A' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(150)
+  workoutNameSnapshot!: string;
+
+  @ApiProperty({ format: 'date-time', example: '2026-12-07T10:00:00Z' })
+  @IsDateString()
+  startedAt!: string;
+
+  @ApiProperty({ format: 'date-time', example: '2026-12-07T10:45:00Z' })
+  @IsDateString()
+  finishedAt!: string;
+
+  @ApiPropertyOptional({ example: 'Treino concluído', nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  feedback?: string | null;
+
+  @ApiProperty({ type: [SubmitSessionExerciseDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => SubmitSessionExerciseDto)
+  exercises!: SubmitSessionExerciseDto[];
+}

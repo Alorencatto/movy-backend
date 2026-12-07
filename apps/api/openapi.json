@@ -1,0 +1,1784 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/v1/health": {
+      "get": {
+        "operationId": "HealthController_liveness",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Service is running"
+          }
+        },
+        "summary": "Liveness check",
+        "tags": [
+          "Health"
+        ]
+      }
+    },
+    "/v1/health/ready": {
+      "get": {
+        "operationId": "HealthController_readiness",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Service and database are ready"
+          },
+          "503": {
+            "description": "Database unavailable"
+          }
+        },
+        "summary": "Readiness check including PostgreSQL connectivity",
+        "tags": [
+          "Health"
+        ]
+      }
+    },
+    "/v1/auth/register": {
+      "post": {
+        "operationId": "AuthController_register",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Account created and tokens issued"
+          },
+          "409": {
+            "description": "Email already in use"
+          }
+        },
+        "summary": "Create account and select initial roles",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/login": {
+      "post": {
+        "operationId": "AuthController_login",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated successfully"
+          },
+          "401": {
+            "description": "Invalid credentials"
+          }
+        },
+        "summary": "Authenticate with email/password and issue session",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/refresh": {
+      "post": {
+        "operationId": "AuthController_refresh",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session rotated"
+          },
+          "401": {
+            "description": "Invalid, expired, or reused refresh token"
+          }
+        },
+        "summary": "Rotate refresh session and issue fresh access token",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "operationId": "AuthController_logout",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogoutDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Logged out successfully"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revoke current or all refresh sessions for authenticated user",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "operationId": "UsersController_getMe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Authenticated user profile"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get authenticated user profile and roles",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
+    "/v1/students": {
+      "get": {
+        "operationId": "RelationshipsController_listStudents",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque pagination cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated active students and pending invitations"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List active linked students and pending invitations",
+        "tags": [
+          "Relationships"
+        ]
+      }
+    },
+    "/v1/invitations": {
+      "post": {
+        "operationId": "RelationshipsController_createInvitation",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInvitationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Invitation created"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create single-use student invitation and return token once",
+        "tags": [
+          "Relationships"
+        ]
+      }
+    },
+    "/v1/invitations/accept": {
+      "post": {
+        "operationId": "RelationshipsController_acceptInvitation",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInvitationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Invitation accepted and link created"
+          },
+          "409": {
+            "description": "Invitation expired, revoked, already used, or already linked"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Accept invitation token and create active trainer-student link",
+        "tags": [
+          "Relationships"
+        ]
+      }
+    },
+    "/v1/invitations/{id}": {
+      "delete": {
+        "operationId": "RelationshipsController_revokeInvitation",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Invitation revoked"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revoke a pending invitation created by the trainer",
+        "tags": [
+          "Relationships"
+        ]
+      }
+    },
+    "/v1/students/{id}": {
+      "get": {
+        "operationId": "RelationshipsController_getStudent",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Minimal student summary"
+          },
+          "404": {
+            "description": "Student not found or link inactive"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get minimal profile of an actively linked student",
+        "tags": [
+          "Relationships"
+        ]
+      }
+    },
+    "/v1/students/{id}/link": {
+      "delete": {
+        "operationId": "RelationshipsController_endLink",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Link ended"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "End active trainer-student link (trainer or student)",
+        "tags": [
+          "Relationships"
+        ]
+      }
+    },
+    "/v1/exercises": {
+      "get": {
+        "operationId": "ExercisesController_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque pagination cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "description": "Search by name or instructions",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "required": false,
+            "in": "query",
+            "description": "Filter by category",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exerciseType",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "REPS",
+                "TIME",
+                "BODYWEIGHT"
+              ]
+            }
+          },
+          {
+            "name": "muscle",
+            "required": false,
+            "in": "query",
+            "description": "Filter by muscle slug",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": "all",
+              "type": "string",
+              "enum": [
+                "all",
+                "global",
+                "mine"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated exercises list"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Search available global and private exercises",
+        "tags": [
+          "Exercises"
+        ]
+      },
+      "post": {
+        "operationId": "ExercisesController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateExerciseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Exercise created"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create a private exercise",
+        "tags": [
+          "Exercises"
+        ]
+      }
+    },
+    "/v1/exercises/{id}": {
+      "patch": {
+        "operationId": "ExercisesController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateExerciseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Exercise updated"
+          },
+          "403": {
+            "description": "Global exercise cannot be edited"
+          },
+          "404": {
+            "description": "Exercise not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Update a private exercise owned by the authenticated user",
+        "tags": [
+          "Exercises"
+        ]
+      }
+    },
+    "/v1/media": {
+      "post": {
+        "operationId": "MediaController_upload",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "license": {
+                    "type": "string"
+                  },
+                  "attribution": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Media uploaded and metadata saved"
+          },
+          "400": {
+            "description": "Invalid file type or metadata"
+          },
+          "413": {
+            "description": "File exceeds upload size limit"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Upload an exercise image or video via multipart/form-data",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
+    "/v1/media/{id}": {
+      "get": {
+        "operationId": "MediaController_getMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Media stream"
+          },
+          "404": {
+            "description": "Media not found or inaccessible"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Stream authorized media asset",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
+    "/v1/me/routines": {
+      "get": {
+        "operationId": "RoutinesController_listOwn",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque pagination cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List routines owned by or assigned to the authenticated user",
+        "tags": [
+          "Routines"
+        ]
+      },
+      "post": {
+        "operationId": "RoutinesController_createOwn",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoutineDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Routine created"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create a self-authored routine",
+        "tags": [
+          "Routines"
+        ]
+      }
+    },
+    "/v1/students/{id}/routines": {
+      "get": {
+        "operationId": "RoutinesController_listStudentRoutines",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque pagination cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List routines authored by the trainer for an actively linked student",
+        "tags": [
+          "Routines"
+        ]
+      },
+      "post": {
+        "operationId": "RoutinesController_createStudentRoutine",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoutineDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Routine created for student"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create a routine for an actively linked student",
+        "tags": [
+          "Routines"
+        ]
+      }
+    },
+    "/v1/routines/{id}": {
+      "get": {
+        "operationId": "RoutinesController_getRoutine",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read full routine plan if authorized",
+        "tags": [
+          "Routines"
+        ]
+      },
+      "put": {
+        "operationId": "RoutinesController_replaceRoutine",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceRoutineDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Routine updated and revision incremented"
+          },
+          "409": {
+            "description": "Revision conflict"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Atomically replace routine plan using baseRevision optimistic lock",
+        "tags": [
+          "Routines"
+        ]
+      }
+    },
+    "/v1/routines/{id}/activate": {
+      "post": {
+        "operationId": "RoutinesController_activateRoutine",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Activate routine for its trainee",
+        "tags": [
+          "Routines"
+        ]
+      }
+    },
+    "/v1/me/workouts": {
+      "get": {
+        "operationId": "WorkoutSessionsController_listAvailableWorkouts",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque pagination cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List active workouts available for execution",
+        "tags": [
+          "Workout Sessions"
+        ]
+      }
+    },
+    "/v1/me/workouts/{id}/offline-package": {
+      "get": {
+        "operationId": "WorkoutSessionsController_getOfflinePackage",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Download workout plan, revision, and latest loads for offline execution",
+        "tags": [
+          "Workout Sessions"
+        ]
+      }
+    },
+    "/v1/me/workout-sessions": {
+      "post": {
+        "operationId": "WorkoutSessionsController_submitSession",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitWorkoutSessionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Idempotent replay returned existing session"
+          },
+          "201": {
+            "description": "Session recorded"
+          },
+          "403": {
+            "description": "Trainer-student link revoked while offline"
+          },
+          "409": {
+            "description": "Idempotency conflict (different payload for same ID)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Submit a completed workout session idempotently",
+        "tags": [
+          "Workout Sessions"
+        ]
+      },
+      "get": {
+        "operationId": "WorkoutSessionsController_listOwnSessions",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque pagination cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List own recorded workout sessions",
+        "tags": [
+          "Workout Sessions"
+        ]
+      }
+    },
+    "/v1/me/workout-sessions/{id}": {
+      "get": {
+        "operationId": "WorkoutSessionsController_getOwnSession",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get details of a specific recorded session",
+        "tags": [
+          "Workout Sessions"
+        ]
+      }
+    },
+    "/v1/students/{id}/workout-sessions": {
+      "get": {
+        "operationId": "WorkoutSessionsController_listStudentSessions",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque pagination cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List workout sessions of an actively linked student",
+        "tags": [
+          "Workout Sessions"
+        ]
+      }
+    },
+    "/v1/me/exercises/{id}/history": {
+      "get": {
+        "operationId": "HistoryController_getExerciseHistory",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque pagination cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exercise history and last recorded load"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get personal execution history and last load for an exercise",
+        "tags": [
+          "History"
+        ]
+      }
+    },
+    "/v1/routines/{id}/share-links": {
+      "post": {
+        "operationId": "SharingController_createShareLink",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateShareLinkDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Share link created; secret token returned once"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create a public read-only share link for a routine",
+        "tags": [
+          "Sharing"
+        ]
+      }
+    },
+    "/v1/routines/{id}/share-links/{linkId}": {
+      "delete": {
+        "operationId": "SharingController_revokeShareLink",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "linkId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revoke a routine share link",
+        "tags": [
+          "Sharing"
+        ]
+      }
+    },
+    "/v1/public/routines/{token}": {
+      "get": {
+        "operationId": "SharingController_getPublicRoutine",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Minimal routine projection without personal data"
+          },
+          "404": {
+            "description": "Invalid, expired, or revoked share link"
+          }
+        },
+        "summary": "Read minimal public projection of a shared routine",
+        "tags": [
+          "Sharing"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "Open Gym API",
+    "description": "Backend MVP for Open Gym (Personal Trainers, Linked Students & Solo Trainees). When AUTH_DISABLED=true (development only), protected routes do not require a Bearer token; use the X-Dev-User-Id header to impersonate an existing user.",
+    "version": "1.0.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http"
+      }
+    },
+    "schemas": {
+      "RegisterDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Ana Silva",
+            "minLength": 2,
+            "maxLength": 120
+          },
+          "email": {
+            "type": "string",
+            "example": "ana@opengym.local"
+          },
+          "password": {
+            "type": "string",
+            "example": "Str0ngP@ssw0rd!",
+            "minLength": 8,
+            "maxLength": 128
+          },
+          "roles": {
+            "type": "array",
+            "default": [
+              "TRAINEE"
+            ],
+            "example": [
+              "TRAINEE"
+            ],
+            "items": {
+              "type": "string",
+              "enum": [
+                "PERSONAL",
+                "TRAINEE"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name",
+          "email",
+          "password"
+        ]
+      },
+      "LoginDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "ana@opengym.local"
+          },
+          "password": {
+            "type": "string",
+            "example": "Str0ngP@ssw0rd!"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ]
+      },
+      "RefreshDto": {
+        "type": "object",
+        "properties": {
+          "refreshToken": {
+            "type": "string",
+            "description": "Opaque refresh token issued by login/register/refresh"
+          }
+        },
+        "required": [
+          "refreshToken"
+        ]
+      },
+      "LogoutDto": {
+        "type": "object",
+        "properties": {
+          "refreshToken": {
+            "type": "string",
+            "description": "Specific refresh token to revoke; omit to revoke all active sessions"
+          }
+        }
+      },
+      "CreateInvitationDto": {
+        "type": "object",
+        "properties": {
+          "expiresInHours": {
+            "type": "number",
+            "description": "Invitation validity duration in hours (1 to 720)",
+            "minimum": 1,
+            "maximum": 720
+          }
+        }
+      },
+      "AcceptInvitationDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "High-entropy invitation secret token"
+          }
+        },
+        "required": [
+          "token"
+        ]
+      },
+      "ExerciseMuscleInputDto": {
+        "type": "object",
+        "properties": {
+          "muscleId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "PRIMARY",
+              "SECONDARY"
+            ]
+          }
+        },
+        "required": [
+          "muscleId",
+          "role"
+        ]
+      },
+      "CreateExerciseDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Agachamento Búlgaro",
+            "minLength": 2,
+            "maxLength": 150
+          },
+          "instructions": {
+            "type": "string",
+            "example": "Mantenha o tronco estável e desça controladamente."
+          },
+          "category": {
+            "type": "string",
+            "example": "legs",
+            "minLength": 2,
+            "maxLength": 80
+          },
+          "exerciseType": {
+            "type": "string",
+            "enum": [
+              "REPS",
+              "TIME",
+              "BODYWEIGHT"
+            ],
+            "example": "REPS"
+          },
+          "muscles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExerciseMuscleInputDto"
+            }
+          },
+          "mediaIds": {
+            "description": "Ordered list of authorized media asset IDs",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "category",
+          "exerciseType"
+        ]
+      },
+      "UpdateExerciseDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 150
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 80
+          },
+          "exerciseType": {
+            "type": "string",
+            "enum": [
+              "REPS",
+              "TIME",
+              "BODYWEIGHT"
+            ]
+          },
+          "muscles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExerciseMuscleInputDto"
+            }
+          },
+          "mediaIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "PlannedSetInputDto": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "number",
+            "example": 1,
+            "minimum": 1
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "WORK",
+              "WARMUP"
+            ],
+            "default": "WORK"
+          },
+          "targetReps": {
+            "type": "object",
+            "example": 10,
+            "minimum": 1
+          },
+          "targetSeconds": {
+            "type": "object",
+            "example": 45,
+            "minimum": 1
+          },
+          "targetLoadKg": {
+            "type": "object",
+            "example": 40.5,
+            "minimum": 0
+          }
+        },
+        "required": [
+          "position",
+          "type"
+        ]
+      },
+      "WorkoutExerciseInputDto": {
+        "type": "object",
+        "properties": {
+          "exerciseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "position": {
+            "type": "number",
+            "example": 1,
+            "minimum": 1
+          },
+          "restSeconds": {
+            "type": "object",
+            "example": 90,
+            "minimum": 0
+          },
+          "notes": {
+            "type": "object",
+            "example": "Controlar a fase excêntrica."
+          },
+          "plannedSets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlannedSetInputDto"
+            }
+          }
+        },
+        "required": [
+          "exerciseId",
+          "position",
+          "plannedSets"
+        ]
+      },
+      "WorkoutInputDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Existing workout ID to preserve across revisions"
+          },
+          "name": {
+            "type": "string",
+            "example": "Treino A",
+            "minLength": 1,
+            "maxLength": 150
+          },
+          "position": {
+            "type": "number",
+            "example": 1,
+            "minimum": 1
+          },
+          "exercises": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkoutExerciseInputDto"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "position",
+          "exercises"
+        ]
+      },
+      "CreateRoutineDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Hipertrofia ABC",
+            "minLength": 2,
+            "maxLength": 150
+          },
+          "workouts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkoutInputDto"
+            }
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "ReplaceRoutineDto": {
+        "type": "object",
+        "properties": {
+          "baseRevision": {
+            "type": "number",
+            "example": 1,
+            "minimum": 1,
+            "description": "Expected current routine revision for optimistic locking"
+          },
+          "name": {
+            "type": "string",
+            "example": "Hipertrofia ABC - Fase 2",
+            "minLength": 2,
+            "maxLength": 150
+          },
+          "workouts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkoutInputDto"
+            }
+          }
+        },
+        "required": [
+          "baseRevision",
+          "name",
+          "workouts"
+        ]
+      },
+      "SubmitSessionSetDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "plannedSetId": {
+            "type": "object",
+            "format": "uuid",
+            "nullable": true
+          },
+          "position": {
+            "type": "number",
+            "example": 1,
+            "minimum": 1
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "WORK",
+              "WARMUP"
+            ],
+            "default": "WORK"
+          },
+          "reps": {
+            "type": "object",
+            "example": 10,
+            "minimum": 0,
+            "nullable": true
+          },
+          "loadKg": {
+            "type": "object",
+            "example": 40,
+            "minimum": 0,
+            "nullable": true
+          },
+          "durationSeconds": {
+            "type": "object",
+            "example": null,
+            "minimum": 0,
+            "nullable": true
+          },
+          "completedAt": {
+            "type": "object",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "type"
+        ]
+      },
+      "SubmitSessionExerciseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "exerciseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "nameSnapshot": {
+            "type": "string",
+            "example": "Agachamento"
+          },
+          "position": {
+            "type": "number",
+            "example": 1,
+            "minimum": 1
+          },
+          "sets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubmitSessionSetDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "exerciseId",
+          "nameSnapshot",
+          "position",
+          "sets"
+        ]
+      },
+      "SubmitWorkoutSessionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Client-generated UUID for idempotent submission"
+          },
+          "workoutId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "routineRevision": {
+            "type": "number",
+            "example": 1,
+            "minimum": 1
+          },
+          "workoutNameSnapshot": {
+            "type": "string",
+            "example": "Treino A"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-07T10:00:00Z"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-07T10:45:00Z"
+          },
+          "feedback": {
+            "type": "object",
+            "example": "Treino concluído",
+            "nullable": true
+          },
+          "exercises": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubmitSessionExerciseDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "workoutId",
+          "routineRevision",
+          "workoutNameSnapshot",
+          "startedAt",
+          "finishedAt",
+          "exercises"
+        ]
+      },
+      "CreateShareLinkDto": {
+        "type": "object",
+        "properties": {
+          "expiresInHours": {
+            "type": "number",
+            "description": "Optional link validity in hours (1 to 8760)",
+            "minimum": 1,
+            "maximum": 8760
+          }
+        }
+      }
+    }
+  }
+}

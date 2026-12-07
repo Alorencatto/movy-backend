@@ -1,0 +1,666 @@
+/**
+ * Open Gym API v1 — contrato de dados (rascunho 1.0)
+ *
+ * Tipos derivados do código atual de apps/api. Não há dependência de runtime.
+ * Datas são strings ISO-8601 em UTC (ex.: "2026-12-07T10:00:00.000Z").
+ * Cargas são números em kg (até 2 casas decimais).
+ *
+ * DESENVOLVIMENTO: o backend roda com AUTH_DISABLED=true e não exige Bearer token.
+ * A identidade usada é o header X-Dev-User-Id ou o usuário dev padrão (PERSONAL + TRAINEE).
+ * Quando a autenticação for reativada, use as rotas /auth e envie Authorization: Bearer.
+ */
+
+export type UUID = string;
+export type ISODateString = string;
+
+/* -------------------------------------------------------------------------- */
+/* Enums                                                                      */
+/* -------------------------------------------------------------------------- */
+
+export type UserRole = 'PERSONAL' | 'TRAINEE';
+
+/** Existe no banco, mas DISABLED ainda não é produzido por nenhum endpoint. */
+export type UserStatus = 'ACTIVE' | 'DISABLED';
+
+export type ExerciseType = 'REPS' | 'TIME' | 'BODYWEIGHT';
+
+/** ARCHIVED existe no banco, mas ainda não é produzido pela API. */
+export type ExerciseStatus = 'ACTIVE' | 'ARCHIVED';
+
+export type MuscleRole = 'PRIMARY' | 'SECONDARY';
+
+/** ARCHIVED existe no banco, mas ainda não há endpoint de arquivamento. */
+export type RoutineStatus = 'DRAFT' | 'ACTIVE' | 'ARCHIVED';
+
+export type PlannedSetType = 'WORK' | 'WARMUP';
+
+/** Único status existente hoje. */
+export type WorkoutSessionStatus = 'COMPLETED';
+
+/** Existe no banco, mas não é exposto nas respostas atuais. */
+export type LinkStatus = 'ACTIVE' | 'ENDED';
+
+/** Existe no banco, mas não é exposto nas respostas atuais. */
+export type MediaStatus = 'ACTIVE' | 'DELETED';
+
+/* -------------------------------------------------------------------------- */
+/* Erros e paginação                                                          */
+/* -------------------------------------------------------------------------- */
+
+export type ErrorCode =
+  | 'VALIDATION_ERROR'
+  | 'UNAUTHORIZED'
+  | 'INVALID_CREDENTIALS'
+  | 'TOKEN_EXPIRED'
+  | 'REFRESH_TOKEN_REUSED'
+  | 'FORBIDDEN'
+  | 'NOT_FOUND'
+  | 'EMAIL_ALREADY_IN_USE'
+  | 'INVITATION_INVALID'
+  | 'INVITATION_EXPIRED'
+  | 'INVITATION_REVOKED'
+  | 'INVITATION_ALREADY_USED'
+  | 'INVITATION_SELF_ACCEPT'
+  | 'LINK_ALREADY_EXISTS'
+  | 'LINK_REVOKED'
+  | 'ROUTINE_REVISION_CONFLICT'
+  | 'IDEMPOTENCY_CONFLICT'
+  | 'PAYLOAD_TOO_LARGE'
+  | 'RATE_LIMIT_EXCEEDED'
+  | 'INTERNAL_ERROR';
+
+export interface ApiErrorResponse {
+  error: {
+    code: ErrorCode | string;
+    message: string;
+    details?: Record<string, unknown>;
+    requestId: string;
+  };
+}
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  /** Cursor opaco. Envie de volta em `cursor`, nunca monte manualmente. */
+  nextCursor: string | null;
+}
+
+export interface CursorQuery {
+  /** Inteiro de 1 a 100. Padrão 20. */
+  limit?: number;
+  /** Cursor opaco recebido em `nextCursor`. */
+  cursor?: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Autenticação e usuário                                                     */
+/* -------------------------------------------------------------------------- */
+
+export interface AuthUserSummary {
+  id: UUID;
+  name: string;
+  email: string;
+  status: UserStatus;
+  roles: UserRole[];
+  createdAt: ISODateString;
+}
+
+export interface AuthSessionResponse {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: 'Bearer';
+  /** Duração em segundos. */
+  expiresIn: number;
+  user: AuthUserSummary;
+}
+
+export interface RefreshSessionResponse {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: 'Bearer';
+  expiresIn: number;
+}
+
+export type UserProfile = AuthUserSummary;
+
+export interface RegisterRequest {
+  /** 2–120 caracteres. */
+  name: string;
+  email: string;
+  /** 8–128 caracteres. */
+  password: string;
+  /** Padrão ["TRAINEE"]. */
+  roles?: UserRole[];
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface RefreshRequest {
+  refreshToken: string;
+}
+
+export interface LogoutRequest {
+  /** Se omitido, revoga todas as sessões ativas. */
+  refreshToken?: string;
+}
+
+export interface LogoutResponse {
+  success: true;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Alunos, convites e vínculos                                                */
+/* -------------------------------------------------------------------------- */
+
+export interface StudentListItem {
+  linkId: UUID;
+  studentId: UUID;
+  name: string;
+  acceptedAt: ISODateString;
+}
+
+export interface PendingInvitation {
+  id: UUID;
+  expiresAt: ISODateString;
+  createdAt: ISODateString;
+}
+
+export interface StudentListResponse extends PaginatedResponse<StudentListItem> {
+  /** Não paginado. Ordenado por createdAt desc. */
+  pendingInvitations: PendingInvitation[];
+}
+
+export interface CreateInvitationRequest {
+  /** Inteiro 1–720. Padrão 168 (7 dias). */
+  expiresInHours?: number;
+}
+
+export interface InvitationCreated {
+  id: UUID;
+  /** Aparece somente na criação. Guarde/envie por fora do app. */
+  token: string;
+  expiresAt: ISODateString;
+  createdAt: ISODateString;
+}
+
+export interface AcceptInvitationRequest {
+  token: string;
+}
+
+export interface InvitationAccepted {
+  linkId: UUID;
+  trainerId: UUID;
+  studentId: UUID;
+  status: 'ACTIVE';
+  acceptedAt: ISODateString;
+}
+
+export interface StudentSummary {
+  id: UUID;
+  name: string;
+  linkId: UUID;
+  linkedAt: ISODateString;
+}
+
+export interface EndLinkResponse {
+  ended: true;
+  endedAt: ISODateString;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Exercícios                                                                 */
+/* -------------------------------------------------------------------------- */
+
+export interface MuscleReference {
+  id: UUID;
+  name: string;
+  slug: string;
+  role: MuscleRole;
+}
+
+export interface ExerciseMediaView {
+  id: UUID;
+  mimeType: string;
+  byteSize: number;
+  position: number;
+  source: string;
+  license: string;
+  attribution: string | null;
+}
+
+export interface ExerciseView {
+  id: UUID;
+  ownerId: UUID | null;
+  isGlobal: boolean;
+  name: string;
+  instructions: string | null;
+  category: string;
+  exerciseType: ExerciseType;
+  status: ExerciseStatus;
+  muscles: MuscleReference[];
+  media: ExerciseMediaView[];
+  createdAt: ISODateString;
+  updatedAt: ISODateString;
+}
+
+export interface ExerciseMuscleInput {
+  muscleId: UUID;
+  role: MuscleRole;
+}
+
+export interface CreateExerciseRequest {
+  /** 2–150 caracteres. */
+  name: string;
+  /** Máximo 4000 caracteres. */
+  instructions?: string;
+  /** 2–80 caracteres; salvo em minúsculo. */
+  category: string;
+  exerciseType: ExerciseType;
+  muscles?: ExerciseMuscleInput[];
+  /** A ordem define a position da mídia. */
+  mediaIds?: UUID[];
+}
+
+export interface UpdateExerciseRequest {
+  name?: string;
+  instructions?: string;
+  category?: string;
+  exerciseType?: ExerciseType;
+  /** Se enviado, substitui a lista inteira. */
+  muscles?: ExerciseMuscleInput[];
+  /** Se enviado, substitui a lista inteira. */
+  mediaIds?: UUID[];
+}
+
+export type ExerciseScope = 'all' | 'global' | 'mine';
+
+export interface ListExercisesQuery extends CursorQuery {
+  /** Busca em nome e instruções. Máx. 100. */
+  q?: string;
+  category?: string;
+  exerciseType?: ExerciseType;
+  /** Slug do músculo. */
+  muscle?: string;
+  /** Padrão 'all'. */
+  scope?: ExerciseScope;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Mídia                                                                      */
+/* -------------------------------------------------------------------------- */
+
+export interface MediaUploadResponse {
+  id: UUID;
+  mimeType: string;
+  byteSize: number;
+  source: string;
+  license: string;
+  attribution: string | null;
+  createdAt: ISODateString;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Rotinas                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export interface RoutineSummary {
+  id: UUID;
+  authorId: UUID;
+  traineeId: UUID;
+  name: string;
+  status: RoutineStatus;
+  revision: number;
+  createdAt: ISODateString;
+  updatedAt: ISODateString;
+}
+
+export interface PlannedSetView {
+  id: UUID;
+  position: number;
+  type: PlannedSetType;
+  targetReps: number | null;
+  targetSeconds: number | null;
+  targetLoadKg: number | null;
+}
+
+export interface RoutineExerciseView {
+  id: UUID;
+  exerciseId: UUID;
+  position: number;
+  restSeconds: number | null;
+  notes: string | null;
+  exercise: {
+    id: UUID;
+    name: string;
+    category: string;
+    exerciseType: ExerciseType;
+    instructions: string | null;
+  };
+  plannedSets: PlannedSetView[];
+}
+
+export interface RoutineWorkoutView {
+  id: UUID;
+  name: string;
+  position: number;
+  exercises: RoutineExerciseView[];
+}
+
+export interface RoutineDetail {
+  id: UUID;
+  authorId: UUID;
+  traineeId: UUID;
+  name: string;
+  status: RoutineStatus;
+  revision: number;
+  createdAt: ISODateString;
+  updatedAt: ISODateString;
+  workouts: RoutineWorkoutView[];
+}
+
+export interface PlannedSetInput {
+  /** 1–100. */
+  position: number;
+  type: PlannedSetType;
+  /** 1–1000. */
+  targetReps?: number | null;
+  /** 1–86400. */
+  targetSeconds?: number | null;
+  /** 0–5000, até 2 casas. */
+  targetLoadKg?: number | null;
+}
+
+export interface WorkoutExerciseInput {
+  exerciseId: UUID;
+  /** 1–200. */
+  position: number;
+  /** 0–3600. */
+  restSeconds?: number | null;
+  /** Máx. 1000. */
+  notes?: string | null;
+  /** Obrigatório; pode ser []. */
+  plannedSets: PlannedSetInput[];
+}
+
+export interface WorkoutInput {
+  /** Envie o ID existente ao editar para preservar o vínculo. */
+  id?: UUID;
+  /** 1–150. */
+  name: string;
+  /** 1–100. */
+  position: number;
+  exercises: WorkoutExerciseInput[];
+}
+
+export interface CreateRoutineRequest {
+  /** 2–150. */
+  name: string;
+  /** Opcional na criação. */
+  workouts?: WorkoutInput[];
+}
+
+export interface ReplaceRoutineRequest {
+  /** Revisão atual conhecida pelo cliente. */
+  baseRevision: number;
+  /** 2–150. */
+  name: string;
+  /** Obrigatório; [] remove todos os treinos. */
+  workouts: WorkoutInput[];
+}
+
+export interface ActivateRoutineResponse {
+  id: UUID;
+  status: 'ACTIVE';
+  revision: number;
+  updatedAt: ISODateString;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Execução e sessões                                                         */
+/* -------------------------------------------------------------------------- */
+
+export interface AvailableWorkoutItem {
+  id: UUID;
+  name: string;
+  position: number;
+  routineId: UUID;
+  routineName: string;
+  routineRevision: number;
+  authorId: UUID;
+  exerciseCount: number;
+}
+
+export interface ExerciseLastLoad {
+  loadKg: number | null;
+  reps: number | null;
+  durationSeconds: number | null;
+  recordedAt: ISODateString;
+}
+
+export interface OfflinePackageExerciseMedia {
+  id: UUID;
+  mimeType: string;
+  byteSize: number;
+  position: number;
+}
+
+export interface OfflinePackageExercise {
+  /** ID do item workout_exercise. */
+  id: UUID;
+  exerciseId: UUID;
+  position: number;
+  restSeconds: number | null;
+  notes: string | null;
+  exercise: {
+    id: UUID;
+    name: string;
+    instructions: string | null;
+    category: string;
+    exerciseType: ExerciseType;
+    muscles: MuscleReference[];
+    media: OfflinePackageExerciseMedia[];
+  };
+  lastLoad: ExerciseLastLoad | null;
+  plannedSets: PlannedSetView[];
+}
+
+export interface OfflinePackage {
+  fetchedAt: ISODateString;
+  routineId: UUID;
+  routineName: string;
+  routineRevision: number;
+  workout: {
+    id: UUID;
+    name: string;
+    position: number;
+    exercises: OfflinePackageExercise[];
+  };
+}
+
+export interface SubmitSessionSetRequest {
+  /** UUID v4 gerado no cliente. */
+  id: UUID;
+  plannedSetId?: UUID | null;
+  /** 1–100. */
+  position: number;
+  type: PlannedSetType;
+  /** 0–10000. */
+  reps?: number | null;
+  /** 0–5000, até 2 casas. */
+  loadKg?: number | null;
+  /** 0–86400. */
+  durationSeconds?: number | null;
+  /** Se omitido, o servidor grava finishedAt. */
+  completedAt?: ISODateString | null;
+}
+
+export interface SubmitSessionExerciseRequest {
+  /** UUID v4 gerado no cliente. */
+  id: UUID;
+  exerciseId: UUID;
+  /** 1–150. */
+  nameSnapshot: string;
+  /** 1–200. */
+  position: number;
+  /** Ao menos 1. */
+  sets: SubmitSessionSetRequest[];
+}
+
+export interface SubmitWorkoutSessionRequest {
+  /** UUID v4 gerado no cliente; chave de idempotência. */
+  id: UUID;
+  workoutId: UUID;
+  routineRevision: number;
+  /** 1–150. */
+  workoutNameSnapshot: string;
+  startedAt: ISODateString;
+  finishedAt: ISODateString;
+  /** Máx. 2000. */
+  feedback?: string | null;
+  /** Ao menos 1. */
+  exercises: SubmitSessionExerciseRequest[];
+}
+
+export interface SessionSetView {
+  id: UUID;
+  plannedSetId: UUID | null;
+  position: number;
+  type: PlannedSetType;
+  reps: number | null;
+  loadKg: number | null;
+  durationSeconds: number | null;
+  completedAt: ISODateString | null;
+}
+
+export interface SessionExerciseView {
+  id: UUID;
+  /** Pode ser null se o exercício for removido no futuro. */
+  exerciseId: UUID | null;
+  nameSnapshot: string;
+  position: number;
+  sets: SessionSetView[];
+}
+
+export interface WorkoutSessionView {
+  id: UUID;
+  traineeId: UUID;
+  routineId: UUID | null;
+  workoutId: UUID | null;
+  routineRevision: number | null;
+  workoutNameSnapshot: string;
+  startedAt: ISODateString;
+  finishedAt: ISODateString;
+  status: WorkoutSessionStatus;
+  feedback: string | null;
+  createdAt: ISODateString;
+  exercises: SessionExerciseView[];
+}
+
+/** Presente apenas na resposta do POST /me/workout-sessions. */
+export interface SubmitWorkoutSessionResponse extends WorkoutSessionView {
+  planUpdateAvailable: boolean;
+  currentRoutineRevision: number | null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Histórico                                                                  */
+/* -------------------------------------------------------------------------- */
+
+export interface ExerciseHistorySet {
+  id: UUID;
+  position: number;
+  type: PlannedSetType;
+  reps: number | null;
+  loadKg: number | null;
+  durationSeconds: number | null;
+  completedAt: ISODateString | null;
+}
+
+export interface ExerciseHistoryEntry {
+  sessionExerciseId: UUID;
+  sessionId: UUID;
+  workoutNameSnapshot: string;
+  exerciseNameSnapshot: string;
+  startedAt: ISODateString;
+  finishedAt: ISODateString;
+  sets: ExerciseHistorySet[];
+}
+
+export interface ExerciseHistoryResponse {
+  exercise: {
+    id: UUID;
+    name: string;
+    exerciseType: ExerciseType;
+  };
+  lastLoad: ExerciseLastLoad | null;
+  items: ExerciseHistoryEntry[];
+  nextCursor: string | null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Compartilhamento público                                                   */
+/* -------------------------------------------------------------------------- */
+
+export interface CreateShareLinkRequest {
+  /** Inteiro 1–8760. Se omitido, o link não expira. */
+  expiresInHours?: number;
+}
+
+export interface ShareLinkCreated {
+  id: UUID;
+  /** Aparece somente na criação. */
+  token: string;
+  expiresAt: ISODateString | null;
+  createdAt: ISODateString;
+}
+
+export interface RevokeShareLinkResponse {
+  revoked: true;
+}
+
+export interface PublicPlannedSet {
+  position: number;
+  type: PlannedSetType;
+  targetReps: number | null;
+  targetSeconds: number | null;
+  targetLoadKg: number | null;
+}
+
+export interface PublicExercise {
+  name: string;
+  category: string;
+  exerciseType: ExerciseType;
+  position: number;
+  restSeconds: number | null;
+  notes: string | null;
+  plannedSets: PublicPlannedSet[];
+}
+
+export interface PublicWorkout {
+  name: string;
+  position: number;
+  exercises: PublicExercise[];
+}
+
+export interface PublicRoutine {
+  routineName: string;
+  revision: number;
+  workouts: PublicWorkout[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Health                                                                     */
+/* -------------------------------------------------------------------------- */
+
+export interface HealthLivenessResponse {
+  status: 'ok';
+  timestamp: ISODateString;
+}
+
+export interface HealthReadinessResponse {
+  status: 'ready';
+  database: 'ok';
+  timestamp: ISODateString;
+}

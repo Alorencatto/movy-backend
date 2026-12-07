@@ -1,0 +1,619 @@
+import { HttpStatus, Injectable } from '@nestjs/common';
+import { ErrorCode } from '@open-gym/domain';
+import { Prisma } from '@prisma/client';
+import { hashCanonicalPayload } from '../common/crypto/crypto.util';
+import { AppException } from '../common/errors/app.exception';
+import { buildPaginatedResponse, decodeCursor } from '../common/pagination/cursor';
+import type { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
+import { PrismaService } from '../database/prisma.service';
+import { HistoryService } from '../history/history.service';
+import { RelationshipsService } from '../relationships/relationships.service';
+import type { SubmitWorkoutSessionDto } from './dto/workout-sessions.dto';
+
+interface WorkoutCursor {
+  position: number;
+  id: string;
+}
+
+interface SessionCursor {
+  startedAt: string;
+  id: string;
+}
+
+const SESSION_DETAIL_INCLUDE = {
+  exercises: {
+    orderBy: { position: 'asc' as const },
+    include: {
+      sets: {
+        orderBy: { position: 'asc' as const },
+      },
+    },
+  },
+} satisfies Prisma.WorkoutSessionInclude;
+
+type SessionWithDetails = Prisma.WorkoutSessionGetPayload<{
+  include: typeof SESSION_DETAIL_INCLUDE;
+}>;
+
+@Injectable()
+export class WorkoutSessionsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly relationshipsService: RelationshipsService,
+    private readonly historyService: HistoryService,
+  ) {}
+
+  async listAvailableWorkouts(userId: string, query: CursorPaginationQueryDto) {
+    const limit = query.limit ?? 20;
+    const decoded = query.cursor ? decodeCursor<WorkoutCursor>(query.cursor) : null;
+
+    const rows = await this.prisma.workout.findMany({
+      where: {
+        routine: {
+          traineeId: userId,
+          status: 'ACTIVE',
+          OR: [
+            { authorId: userId },
+            {
+              author: {
+                trainerLinks: {
+                  some: {
+                    studentId: userId,
+                    status: 'ACTIVE',
+                  },
+                },
+              },
+            },
+          ],
+        },
+        ...(decoded
+          ? {
+              OR: [
+                { position: { gt: decoded.position } },
+                { position: decoded.position, id: { gt: decoded.id } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ position: 'asc' }, { id: 'asc' }],
+      take: limit + 1,
+      select: {
+        id: true,
+        name: true,
+        position: true,
+        routine: {
+          select: {
+            id: true,
+            name: true,
+            revision: true,
+            authorId: true,
+          },
+        },
+        _count: {
+          select: { exercises: true },
+        },
+      },
+    });
+
+    return buildPaginatedResponse(
+      rows.map((w) => ({
+        id: w.id,
+        name: w.name,
+        position: w.position,
+        routineId: w.routine.id,
+        routineName: w.routine.name,
+        routineRevision: w.routine.revision,
+        authorId: w.routine.authorId,
+        exerciseCount: w._count.exercises,
+      })),
+      limit,
+      (last) => ({ position: last.position, id: last.id }),
+    );
+  }
+
+  async getOfflinePackage(userId: string, workoutId: string) {
+    const workout = await this.prisma.workout.findUnique({
+      where: { id: workoutId },
+      include: {
+        routine: {
+          select: {
+            id: true,
+            name: true,
+            status: true,
+            revision: true,
+            authorId: true,
+            traineeId: true,
+          },
+        },
+        exercises: {
+          orderBy: { position: 'asc' },
+          include: {
+            exercise: {
+              select: {
+                id: true,
+                name: true,
+                instructions: true,
+                category: true,
+                exerciseType: true,
+                muscles: {
+                  select: {
+                    role: true,
+                    muscle: { select: { id: true, name: true, slug: true } },
+                  },
+                },
+                media: {
+                  orderBy: { position: 'asc' },
+                  select: {
+                    position: true,
+                    mediaAsset: {
+                      select: {
+                        id: true,
+                        mimeType: true,
+                        byteSize: true,
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            plannedSets: {
+              orderBy: { position: 'asc' },
+            },
+          },
+        },
+      },
+    });
+
+    if (!workout || workout.routine.traineeId !== userId || workout.routine.status !== 'ACTIVE') {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Workout not found.');
+    }
+
+    if (workout.routine.authorId !== userId) {
+      const linkActive = await this.relationshipsService.hasActiveLink(
+        workout.routine.authorId,
+        userId,
+      );
+      if (!linkActive) {
+        throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Workout not found.');
+      }
+    }
+
+    const exerciseIds = workout.exercises.map((we) => we.exerciseId);
+    const lastLoadMap = await this.historyService.getLastLoadsForExercises(userId, exerciseIds);
+
+    return {
+      fetchedAt: new Date().toISOString(),
+      routineId: workout.routine.id,
+      routineName: workout.routine.name,
+      routineRevision: workout.routine.revision,
+      workout: {
+        id: workout.id,
+        name: workout.name,
+        position: workout.position,
+        exercises: workout.exercises.map((we) => ({
+          id: we.id,
+          exerciseId: we.exerciseId,
+          position: we.position,
+          restSeconds: we.restSeconds,
+          notes: we.notes,
+          exercise: {
+            id: we.exercise.id,
+            name: we.exercise.name,
+            instructions: we.exercise.instructions,
+            category: we.exercise.category,
+            exerciseType: we.exercise.exerciseType,
+            muscles: we.exercise.muscles.map((m) => ({
+              id: m.muscle.id,
+              name: m.muscle.name,
+              slug: m.muscle.slug,
+              role: m.role,
+            })),
+            media: we.exercise.media.map((em) => ({
+              id: em.mediaAsset.id,
+              mimeType: em.mediaAsset.mimeType,
+              byteSize: em.mediaAsset.byteSize,
+              position: em.position,
+            })),
+          },
+          lastLoad: lastLoadMap.get(we.exerciseId) ?? null,
+          plannedSets: we.plannedSets.map((ps) => ({
+            id: ps.id,
+            position: ps.position,
+            type: ps.type,
+            targetReps: ps.targetReps,
+            targetSeconds: ps.targetSeconds,
+            targetLoadKg: ps.targetLoadKg !== null ? Number(ps.targetLoadKg) : null,
+          })),
+        })),
+      },
+    };
+  }
+
+  async submitWorkoutSession(
+    userId: string,
+    dto: SubmitWorkoutSessionDto,
+  ): Promise<{ created: boolean; body: Record<string, unknown> }> {
+    const startedAt = new Date(dto.startedAt);
+    const finishedAt = new Date(dto.finishedAt);
+
+    if (Number.isNaN(startedAt.getTime()) || Number.isNaN(finishedAt.getTime())) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        'Invalid session timestamps.',
+      );
+    }
+
+    if (finishedAt < startedAt) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        'finishedAt must be greater than or equal to startedAt.',
+      );
+    }
+
+    this.validateSessionStructure(dto);
+    const requestHash = this.computeSessionRequestHash(dto, startedAt, finishedAt);
+
+    // 1. Check idempotency if session already exists
+    const existing = await this.prisma.workoutSession.findUnique({
+      where: { id: dto.id },
+      include: {
+        ...SESSION_DETAIL_INCLUDE,
+        routine: { select: { revision: true } },
+      },
+    });
+
+    if (existing) {
+      return this.resolveExistingSessionConflictOrReplay(existing, userId, requestHash);
+    }
+
+    // 2. Verify workout ownership and active trainer-student link if trainer-authored
+    const workout = await this.prisma.workout.findUnique({
+      where: { id: dto.workoutId },
+      select: {
+        id: true,
+        routineId: true,
+        routine: {
+          select: {
+            id: true,
+            authorId: true,
+            traineeId: true,
+            revision: true,
+          },
+        },
+      },
+    });
+
+    if (!workout || workout.routine.traineeId !== userId) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Workout not found.');
+    }
+
+    if (workout.routine.authorId !== userId) {
+      const activeLink = await this.relationshipsService.hasActiveLink(
+        workout.routine.authorId,
+        userId,
+      );
+      if (!activeLink) {
+        throw new AppException(
+          HttpStatus.FORBIDDEN,
+          ErrorCode.LINK_REVOKED,
+          'Trainer-student link is no longer active. Keep local session data until resolved.',
+        );
+      }
+    }
+
+    // 3. Validate referenced exercises exist and are visible to trainee or routine author
+    const referencedExerciseIds = Array.from(new Set(dto.exercises.map((e) => e.exerciseId)));
+    const allowedExercises = await this.prisma.exercise.findMany({
+      where: {
+        id: { in: referencedExerciseIds },
+        status: 'ACTIVE',
+        OR: [{ ownerId: null }, { ownerId: userId }, { ownerId: workout.routine.authorId }],
+      },
+      select: { id: true },
+    });
+
+    if (allowedExercises.length !== referencedExerciseIds.length) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        'One or more referenced exercises are unavailable.',
+      );
+    }
+
+    // Validate optional plannedSetIds if provided
+    const plannedSetIds = dto.exercises
+      .flatMap((e) => e.sets.map((s) => s.plannedSetId))
+      .filter((id): id is string => Boolean(id));
+    const validPlannedSetIds = new Set<string>();
+    if (plannedSetIds.length > 0) {
+      const foundPlanned = await this.prisma.plannedSet.findMany({
+        where: { id: { in: plannedSetIds } },
+        select: { id: true },
+      });
+      for (const p of foundPlanned) {
+        validPlannedSetIds.add(p.id);
+      }
+    }
+
+    // 4. Transactional insert with concurrency-safe P2002 fallback
+    try {
+      const saved = await this.prisma.$transaction(async (tx) => {
+        await tx.workoutSession.create({
+          data: {
+            id: dto.id,
+            traineeId: userId,
+            routineId: workout.routine.id,
+            workoutId: workout.id,
+            routineRevision: dto.routineRevision,
+            workoutNameSnapshot: dto.workoutNameSnapshot.trim(),
+            startedAt,
+            finishedAt,
+            status: 'COMPLETED',
+            feedback: dto.feedback?.trim() || null,
+            requestHash,
+          },
+        });
+
+        for (const ex of dto.exercises) {
+          await tx.sessionExercise.create({
+            data: {
+              id: ex.id,
+              sessionId: dto.id,
+              exerciseId: ex.exerciseId,
+              exerciseNameSnapshot: ex.nameSnapshot.trim(),
+              position: ex.position,
+            },
+          });
+
+          await tx.sessionSet.createMany({
+            data: ex.sets.map((s) => ({
+              id: s.id,
+              sessionExerciseId: ex.id,
+              plannedSetId:
+                s.plannedSetId && validPlannedSetIds.has(s.plannedSetId) ? s.plannedSetId : null,
+              position: s.position,
+              type: s.type,
+              reps: s.reps ?? null,
+              loadKg: s.loadKg ?? null,
+              durationSeconds: s.durationSeconds ?? null,
+              completedAt: s.completedAt ? new Date(s.completedAt) : finishedAt,
+            })),
+          });
+        }
+
+        return tx.workoutSession.findUniqueOrThrow({
+          where: { id: dto.id },
+          include: SESSION_DETAIL_INCLUDE,
+        });
+      });
+
+      return {
+        created: true,
+        body: {
+          ...this.serializeSession(saved),
+          planUpdateAvailable: workout.routine.revision !== dto.routineRevision,
+          currentRoutineRevision: workout.routine.revision,
+        },
+      };
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const raced = await this.prisma.workoutSession.findUnique({
+          where: { id: dto.id },
+          include: {
+            ...SESSION_DETAIL_INCLUDE,
+            routine: { select: { revision: true } },
+          },
+        });
+        if (raced) {
+          return this.resolveExistingSessionConflictOrReplay(raced, userId, requestHash);
+        }
+        throw new AppException(
+          HttpStatus.CONFLICT,
+          ErrorCode.IDEMPOTENCY_CONFLICT,
+          'Duplicate session or item identifier conflict.',
+        );
+      }
+      throw error;
+    }
+  }
+
+  async listOwnSessions(userId: string, query: CursorPaginationQueryDto) {
+    return this.listSessionsForTrainee(userId, query);
+  }
+
+  async getOwnSessionById(userId: string, sessionId: string) {
+    const session = await this.prisma.workoutSession.findFirst({
+      where: {
+        id: sessionId,
+        traineeId: userId,
+      },
+      include: SESSION_DETAIL_INCLUDE,
+    });
+
+    if (!session) {
+      throw new AppException(
+        HttpStatus.NOT_FOUND,
+        ErrorCode.NOT_FOUND,
+        'Workout session not found.',
+      );
+    }
+
+    return this.serializeSession(session);
+  }
+
+  async listStudentSessions(trainerId: string, studentId: string, query: CursorPaginationQueryDto) {
+    await this.relationshipsService.assertActiveLink(trainerId, studentId);
+    return this.listSessionsForTrainee(studentId, query);
+  }
+
+  private async listSessionsForTrainee(traineeId: string, query: CursorPaginationQueryDto) {
+    const limit = query.limit ?? 20;
+    const decoded = query.cursor ? decodeCursor<SessionCursor>(query.cursor) : null;
+
+    const rows = await this.prisma.workoutSession.findMany({
+      where: {
+        traineeId,
+        ...(decoded
+          ? {
+              OR: [
+                { startedAt: { lt: new Date(decoded.startedAt) } },
+                { startedAt: new Date(decoded.startedAt), id: { lt: decoded.id } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      include: SESSION_DETAIL_INCLUDE,
+    });
+
+    return buildPaginatedResponse(
+      rows.map((s) => this.serializeSession(s)),
+      limit,
+      (last) => ({ startedAt: last.startedAt, id: last.id }),
+    );
+  }
+
+  private resolveExistingSessionConflictOrReplay(
+    existing: SessionWithDetails & { routine: { revision: number } | null },
+    userId: string,
+    requestHash: string,
+  ): { created: boolean; body: Record<string, unknown> } {
+    if (existing.traineeId !== userId || existing.requestHash !== requestHash) {
+      throw new AppException(
+        HttpStatus.CONFLICT,
+        ErrorCode.IDEMPOTENCY_CONFLICT,
+        'Session ID conflicts with an existing payload.',
+      );
+    }
+
+    return {
+      created: false,
+      body: {
+        ...this.serializeSession(existing),
+        planUpdateAvailable:
+          existing.routine !== null && existing.routineRevision !== existing.routine.revision,
+        currentRoutineRevision: existing.routine?.revision ?? null,
+      },
+    };
+  }
+
+  private validateSessionStructure(dto: SubmitWorkoutSessionDto): void {
+    const exIds = new Set<string>();
+    const exPositions = new Set<number>();
+    const setIds = new Set<string>();
+
+    for (const ex of dto.exercises) {
+      if (exIds.has(ex.id)) {
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          ErrorCode.VALIDATION_ERROR,
+          'Duplicate session exercise ID.',
+        );
+      }
+      exIds.add(ex.id);
+
+      if (exPositions.has(ex.position)) {
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          ErrorCode.VALIDATION_ERROR,
+          'Duplicate session exercise position.',
+        );
+      }
+      exPositions.add(ex.position);
+
+      const setPositions = new Set<number>();
+      for (const s of ex.sets) {
+        if (setIds.has(s.id)) {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            ErrorCode.VALIDATION_ERROR,
+            'Duplicate session set ID.',
+          );
+        }
+        setIds.add(s.id);
+
+        if (setPositions.has(s.position)) {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            ErrorCode.VALIDATION_ERROR,
+            'Duplicate set position within exercise.',
+          );
+        }
+        setPositions.add(s.position);
+      }
+    }
+  }
+
+  private computeSessionRequestHash(
+    dto: SubmitWorkoutSessionDto,
+    startedAt: Date,
+    finishedAt: Date,
+  ): string {
+    return hashCanonicalPayload({
+      id: dto.id,
+      workoutId: dto.workoutId,
+      routineRevision: dto.routineRevision,
+      workoutNameSnapshot: dto.workoutNameSnapshot.trim(),
+      startedAt: startedAt.toISOString(),
+      finishedAt: finishedAt.toISOString(),
+      feedback: dto.feedback?.trim() || null,
+      exercises: dto.exercises
+        .slice()
+        .sort((a, b) => a.position - b.position)
+        .map((ex) => ({
+          id: ex.id,
+          exerciseId: ex.exerciseId,
+          nameSnapshot: ex.nameSnapshot.trim(),
+          position: ex.position,
+          sets: ex.sets
+            .slice()
+            .sort((a, b) => a.position - b.position)
+            .map((s) => ({
+              id: s.id,
+              plannedSetId: s.plannedSetId ?? null,
+              position: s.position,
+              type: s.type,
+              reps: s.reps ?? null,
+              loadKg: s.loadKg !== undefined && s.loadKg !== null ? Number(s.loadKg.toFixed(2)) : null,
+              durationSeconds: s.durationSeconds ?? null,
+              completedAt: s.completedAt ? new Date(s.completedAt).toISOString() : null,
+            })),
+        })),
+    });
+  }
+
+  private serializeSession(session: SessionWithDetails) {
+    return {
+      id: session.id,
+      traineeId: session.traineeId,
+      routineId: session.routineId,
+      workoutId: session.workoutId,
+      routineRevision: session.routineRevision,
+      workoutNameSnapshot: session.workoutNameSnapshot,
+      startedAt: session.startedAt.toISOString(),
+      finishedAt: session.finishedAt.toISOString(),
+      status: session.status,
+      feedback: session.feedback,
+      createdAt: session.createdAt.toISOString(),
+      exercises: session.exercises.map((ex) => ({
+        id: ex.id,
+        exerciseId: ex.exerciseId,
+        nameSnapshot: ex.exerciseNameSnapshot,
+        position: ex.position,
+        sets: ex.sets.map((s) => ({
+          id: s.id,
+          plannedSetId: s.plannedSetId,
+          position: s.position,
+          type: s.type,
+          reps: s.reps,
+          loadKg: s.loadKg !== null ? Number(s.loadKg) : null,
+          durationSeconds: s.durationSeconds,
+          completedAt: s.completedAt ? s.completedAt.toISOString() : null,
+        })),
+      })),
+    };
+  }
+}

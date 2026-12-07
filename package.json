@@ -1,0 +1,25 @@
+{
+  "name": "open-gym-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@11.3.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev:api": "pnpm --filter @open-gym/api start:dev",
+    "build": "pnpm -r build",
+    "lint": "pnpm -r lint",
+    "test": "pnpm --filter @open-gym/api test",
+    "test:e2e": "pnpm --filter @open-gym/api test:e2e",
+    "prisma:generate": "pnpm --filter @open-gym/api prisma:generate",
+    "prisma:migrate:dev": "pnpm --filter @open-gym/api prisma:migrate:dev",
+    "prisma:migrate:deploy": "pnpm --filter @open-gym/api prisma:migrate:deploy",
+    "prisma:seed": "pnpm --filter @open-gym/api prisma:seed",
+    "openapi:export": "pnpm --filter @open-gym/api openapi:export",
+    "seed:api": "node scripts/seed-api.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

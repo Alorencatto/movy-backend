@@ -1,0 +1,367 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum UserRole {
+  PERSONAL
+  TRAINEE
+}
+
+enum LinkStatus {
+  ACTIVE
+  ENDED
+}
+
+enum ExerciseType {
+  REPS
+  TIME
+  BODYWEIGHT
+}
+
+enum ExerciseStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum MuscleRole {
+  PRIMARY
+  SECONDARY
+}
+
+enum MediaStatus {
+  ACTIVE
+  DELETED
+}
+
+enum RoutineStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum PlannedSetType {
+  WORK
+  WARMUP
+}
+
+enum WorkoutSessionStatus {
+  COMPLETED
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  name         String     @db.VarChar(120)
+  email        String     @unique @db.VarChar(255)
+  passwordHash String     @map("password_hash") @db.Text
+  status       UserStatus @default(ACTIVE)
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  roles               UserRoleAssignment[]
+  trainerLinks        TrainerStudentLink[] @relation("TrainerLinks")
+  studentLinks        TrainerStudentLink[] @relation("StudentLinks")
+  sentInvitations     Invitation[]         @relation("TrainerInvitations")
+  acceptedInvitations Invitation[]         @relation("AcceptedInvitations")
+  ownedExercises      Exercise[]           @relation("ExerciseOwner")
+  mediaAssets         MediaAsset[]         @relation("MediaOwner")
+  authoredRoutines    Routine[]            @relation("RoutineAuthor")
+  traineeRoutines     Routine[]            @relation("RoutineTrainee")
+  workoutSessions     WorkoutSession[]     @relation("TraineeSessions")
+  createdShareLinks   ShareLink[]          @relation("ShareLinkCreator")
+  refreshSessions     RefreshSession[]
+
+  @@map("users")
+}
+
+model UserRoleAssignment {
+  userId    String   @map("user_id") @db.Uuid
+  role      UserRole
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, role])
+  @@map("user_roles")
+}
+
+model TrainerStudentLink {
+  id         String     @id @default(uuid()) @db.Uuid
+  trainerId  String     @map("trainer_id") @db.Uuid
+  studentId  String     @map("student_id") @db.Uuid
+  status     LinkStatus @default(ACTIVE)
+  acceptedAt DateTime   @default(now()) @map("accepted_at") @db.Timestamptz(6)
+  endedAt    DateTime?  @map("ended_at") @db.Timestamptz(6)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  trainer User @relation("TrainerLinks", fields: [trainerId], references: [id], onDelete: Cascade)
+  student User @relation("StudentLinks", fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([trainerId, status], map: "idx_links_trainer_status")
+  @@index([studentId, status], map: "idx_links_student_status")
+  @@map("trainer_student_links")
+}
+
+model Invitation {
+  id         String    @id @default(uuid()) @db.Uuid
+  trainerId  String    @map("trainer_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash") @db.VarChar(64)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(6)
+  acceptedBy String?   @map("accepted_by") @db.Uuid
+  acceptedAt DateTime? @map("accepted_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  trainer      User  @relation("TrainerInvitations", fields: [trainerId], references: [id], onDelete: Cascade)
+  acceptedUser User? @relation("AcceptedInvitations", fields: [acceptedBy], references: [id], onDelete: SetNull)
+
+  @@index([trainerId], map: "idx_invitations_trainer")
+  @@map("invitations")
+}
+
+model Exercise {
+  id           String         @id @default(uuid()) @db.Uuid
+  ownerId      String?        @map("owner_id") @db.Uuid
+  name         String         @db.VarChar(150)
+  instructions String?        @db.Text
+  category     String         @db.VarChar(80)
+  exerciseType ExerciseType   @map("exercise_type")
+  status       ExerciseStatus @default(ACTIVE)
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner            User?             @relation("ExerciseOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  muscles          ExerciseMuscle[]
+  media            ExerciseMedia[]
+  workoutExercises WorkoutExercise[]
+  sessionExercises SessionExercise[]
+
+  @@index([ownerId, status], map: "idx_exercises_owner_status")
+  @@index([category, status], map: "idx_exercises_category_status")
+  @@map("exercises")
+}
+
+model Muscle {
+  id        String           @id @default(uuid()) @db.Uuid
+  name      String           @unique @db.VarChar(80)
+  slug      String           @unique @db.VarChar(80)
+  exercises ExerciseMuscle[]
+
+  @@map("muscles")
+}
+
+model ExerciseMuscle {
+  exerciseId String     @map("exercise_id") @db.Uuid
+  muscleId   String     @map("muscle_id") @db.Uuid
+  role       MuscleRole
+
+  exercise Exercise @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  muscle   Muscle   @relation(fields: [muscleId], references: [id], onDelete: Cascade)
+
+  @@id([exerciseId, muscleId])
+  @@map("exercise_muscles")
+}
+
+model MediaAsset {
+  id          String      @id @default(uuid()) @db.Uuid
+  storageKey  String      @unique @map("storage_key") @db.VarChar(255)
+  mimeType    String      @map("mime_type") @db.VarChar(100)
+  byteSize    Int         @map("byte_size")
+  ownerId     String?     @map("owner_id") @db.Uuid
+  source      String      @default("user_upload") @db.VarChar(120)
+  license     String      @default("proprietary") @db.VarChar(120)
+  attribution String?     @db.VarChar(255)
+  status      MediaStatus @default(ACTIVE)
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner         User?           @relation("MediaOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  exerciseMedia ExerciseMedia[]
+
+  @@index([ownerId, status], map: "idx_media_owner_status")
+  @@map("media_assets")
+}
+
+model ExerciseMedia {
+  exerciseId   String @map("exercise_id") @db.Uuid
+  mediaAssetId String @map("media_asset_id") @db.Uuid
+  position     Int
+
+  exercise   Exercise   @relation(fields: [exerciseId], references: [id], onDelete: Cascade)
+  mediaAsset MediaAsset @relation(fields: [mediaAssetId], references: [id], onDelete: Cascade)
+
+  @@id([exerciseId, mediaAssetId])
+  @@unique([exerciseId, position], map: "uq_exercise_media_position")
+  @@map("exercise_media")
+}
+
+model Routine {
+  id        String        @id @default(uuid()) @db.Uuid
+  authorId  String        @map("author_id") @db.Uuid
+  traineeId String        @map("trainee_id") @db.Uuid
+  name      String        @db.VarChar(150)
+  status    RoutineStatus @default(DRAFT)
+  revision  Int           @default(1)
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  author     User             @relation("RoutineAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  trainee    User             @relation("RoutineTrainee", fields: [traineeId], references: [id], onDelete: Cascade)
+  workouts   Workout[]
+  shareLinks ShareLink[]
+  sessions   WorkoutSession[]
+
+  @@index([traineeId, status], map: "idx_routines_trainee_status")
+  @@index([authorId, traineeId], map: "idx_routines_author_trainee")
+  @@map("routines")
+}
+
+model Workout {
+  id        String   @id @default(uuid()) @db.Uuid
+  routineId String   @map("routine_id") @db.Uuid
+  name      String   @db.VarChar(150)
+  position  Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  routine   Routine           @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  exercises WorkoutExercise[]
+  sessions  WorkoutSession[]
+
+  @@unique([routineId, position], map: "uq_workouts_routine_position")
+  @@map("workouts")
+}
+
+model WorkoutExercise {
+  id          String   @id @default(uuid()) @db.Uuid
+  workoutId   String   @map("workout_id") @db.Uuid
+  exerciseId  String   @map("exercise_id") @db.Uuid
+  position    Int
+  restSeconds Int?     @map("rest_seconds")
+  notes       String?  @db.Text
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  workout     Workout      @relation(fields: [workoutId], references: [id], onDelete: Cascade)
+  exercise    Exercise     @relation(fields: [exerciseId], references: [id], onDelete: Restrict)
+  plannedSets PlannedSet[]
+
+  @@unique([workoutId, position], map: "uq_workout_exercises_position")
+  @@map("workout_exercises")
+}
+
+model PlannedSet {
+  id                String         @id @default(uuid()) @db.Uuid
+  workoutExerciseId String         @map("workout_exercise_id") @db.Uuid
+  position          Int
+  type              PlannedSetType @default(WORK)
+  targetReps        Int?           @map("target_reps")
+  targetSeconds     Int?           @map("target_seconds")
+  targetLoadKg      Decimal?       @map("target_load_kg") @db.Decimal(8, 2)
+
+  workoutExercise WorkoutExercise @relation(fields: [workoutExerciseId], references: [id], onDelete: Cascade)
+  sessionSets     SessionSet[]
+
+  @@unique([workoutExerciseId, position], map: "uq_planned_sets_position")
+  @@map("planned_sets")
+}
+
+model WorkoutSession {
+  id                  String               @id @db.Uuid
+  traineeId           String               @map("trainee_id") @db.Uuid
+  routineId           String?              @map("routine_id") @db.Uuid
+  workoutId           String?              @map("workout_id") @db.Uuid
+  routineRevision     Int?                 @map("routine_revision")
+  workoutNameSnapshot String               @map("workout_name_snapshot") @db.VarChar(150)
+  startedAt           DateTime             @map("started_at") @db.Timestamptz(6)
+  finishedAt          DateTime             @map("finished_at") @db.Timestamptz(6)
+  status              WorkoutSessionStatus @default(COMPLETED)
+  feedback            String?              @db.Text
+  requestHash         String               @map("request_hash") @db.VarChar(64)
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  trainee   User              @relation("TraineeSessions", fields: [traineeId], references: [id], onDelete: Cascade)
+  routine   Routine?          @relation(fields: [routineId], references: [id], onDelete: SetNull)
+  workout   Workout?          @relation(fields: [workoutId], references: [id], onDelete: SetNull)
+  exercises SessionExercise[]
+
+  @@index([traineeId, startedAt(sort: Desc)], map: "idx_workout_sessions_trainee_started")
+  @@map("workout_sessions")
+}
+
+model SessionExercise {
+  id                   String  @id @db.Uuid
+  sessionId            String  @map("session_id") @db.Uuid
+  exerciseId           String? @map("exercise_id") @db.Uuid
+  exerciseNameSnapshot String  @map("exercise_name_snapshot") @db.VarChar(150)
+  position             Int
+
+  session  WorkoutSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  exercise Exercise?      @relation(fields: [exerciseId], references: [id], onDelete: SetNull)
+  sets     SessionSet[]
+
+  @@unique([sessionId, position], map: "uq_session_exercises_position")
+  @@index([exerciseId, sessionId], map: "idx_session_exercises_exercise_session")
+  @@map("session_exercises")
+}
+
+model SessionSet {
+  id                String         @id @db.Uuid
+  sessionExerciseId String         @map("session_exercise_id") @db.Uuid
+  plannedSetId      String?        @map("planned_set_id") @db.Uuid
+  position          Int
+  type              PlannedSetType @default(WORK)
+  reps              Int?
+  loadKg            Decimal?       @map("load_kg") @db.Decimal(8, 2)
+  durationSeconds   Int?           @map("duration_seconds")
+  completedAt       DateTime?      @map("completed_at") @db.Timestamptz(6)
+
+  sessionExercise SessionExercise @relation(fields: [sessionExerciseId], references: [id], onDelete: Cascade)
+  plannedSet      PlannedSet?     @relation(fields: [plannedSetId], references: [id], onDelete: SetNull)
+
+  @@unique([sessionExerciseId, position], map: "uq_session_sets_position")
+  @@map("session_sets")
+}
+
+model ShareLink {
+  id        String    @id @default(uuid()) @db.Uuid
+  routineId String    @map("routine_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.VarChar(64)
+  expiresAt DateTime? @map("expires_at") @db.Timestamptz(6)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdBy String    @map("created_by") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  routine Routine @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  creator User    @relation("ShareLinkCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+
+  @@index([routineId], map: "idx_share_links_routine")
+  @@map("share_links")
+}
+
+model RefreshSession {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  tokenHash    String    @unique @map("token_hash") @db.VarChar(64)
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
+  rotatedAt    DateTime? @map("rotated_at") @db.Timestamptz(6)
+  replacedById String?   @map("replaced_by_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "idx_refresh_sessions_user")
+  @@map("refresh_sessions")
+}
