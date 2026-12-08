@@ -447,18 +447,28 @@ HealthMetricSample {
 
 ## 13. Hipóteses a validar (roteiro curto)
 
-| ID | Hipótese | Impacto no plano |
-|---|---|---|
-| H1 | Personal migra sem anamnese/cobrança | Se falhar, reordenar pós-MVP antes de push/chat |
-| H2 | Offline que funciona é motivo de escolha | Critério de aceite; não feature nova |
-| H3 | Última carga à vista reduz planilha | Já no MVP; gráfico (10.1) reforça |
-| H4 | Solo usa Movy sem personal | Manter rotina própria; evolução de carga ajuda |
-| H5 | Coluna “último treino” basta sem push | Se sim, atrasar 10.3 |
-| H6 | Link revogável é usado | Já no MVP; medir antes de investir |
-| H7 | Convite por e-mail entrega de forma confiável | Bloqueia qualidade da Fase 3 |
-| H8 | Upload de vídeo > URL externa para o personal | Se não, manter só URL |
-| H9 | Chat bidirecional > comentário one-way | Se não, pular PR 15 |
-| H10 | Aluno pede Apple Watch o suficiente para priorizar | Se não, atrasar PR 16 |
+| ID | Hipótese | Impacto no plano | Decisão (2026-12-08) |
+|---|---|---|---|
+| H1 | Personal migra sem anamnese/cobrança | Se falhar, reordenar pós-MVP antes de push/chat | Pendente |
+| H2 | Offline que funciona é motivo de escolha | Critério de aceite; não feature nova | Pendente |
+| H3 | Última carga à vista reduz planilha | Já no MVP; gráfico (10.1) reforça | Pendente |
+| H4 | Solo usa Movy sem personal | Manter rotina própria; evolução de carga ajuda | Pendente |
+| H5 | Push é necessário agora (além da coluna “último treino”) | Se sim, priorizar 10.3 (FCM real + eventos) | **SIM — priorizar push** |
+| H6 | Link revogável é usado | Já no MVP; medir antes de investir | Pendente |
+| H7 | Convite por e-mail entrega de forma confiável | Bloqueia qualidade da Fase 3 | Pendente |
+| H8 | Upload de vídeo > URL externa para o personal | Se não, manter só `videoUrl` | **Só URL — sem investir em upload de vídeo** |
+| H9 | Chat bidirecional > comentário one-way | Se não, pular PR 15 | Pendente |
+| H10 | Aluno pede Apple Watch o suficiente para priorizar | Se sim, aprofundar 10.5 como diferencial | **SIM — wearables como diferencial** |
+
+### 13.1 Próximo ciclo de implementação (branch `feat/push-wearables-url-only`)
+
+Escopo derivado das decisões acima:
+
+1. **Push (H5)** — endurecer 10.3: FCM em staging, worker outbox confiável, eventos mínimos estáveis; lembrete de inatividade só se ainda fizer sentido após smoke.
+2. **Wearables (H10)** — aprofundar 10.5 como diferencial (contrato, idempotência, leitura para personal, LGPD no `DELETE /me`); app nativo continua dono do HealthKit/Health Connect.
+3. **Vídeo (H8)** — manter apenas `Exercise.videoUrl` (https); **não** priorizar S3/multipart/thumbnail/ciclo de vida de upload de vídeo neste ciclo.
+
+Base: `main` remota pós-merge do PR #1 (fases 0–4).
 
 ---
 
@@ -472,7 +482,8 @@ HealthMetricSample {
 - Dieta / nutrição  
 - Retenção avançada (níveis semanais, WhatsApp em massa)  
 - Offline de montagem de rotina  
-- Re-encode/transcoding de vídeo e antivírus de upload (produção futura)
+- Re-encode/transcoding de vídeo e antivírus de upload (produção futura)  
+- **Upload de vídeo próprio como prioridade** (H8: só URL neste ciclo)
 
 ---
 
