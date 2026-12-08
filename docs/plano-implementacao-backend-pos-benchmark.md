@@ -457,7 +457,7 @@ HealthMetricSample {
 | H6 | Link revogável é usado | Já no MVP; medir antes de investir | Pendente |
 | H7 | Convite por e-mail entrega de forma confiável | Bloqueia qualidade da Fase 3 | Pendente |
 | H8 | Upload de vídeo > URL externa para o personal | Se não, manter só `videoUrl` | **Só URL — sem investir em upload de vídeo** |
-| H9 | Chat bidirecional > comentário one-way | Se não, pular PR 15 | Pendente |
+| H9 | Chat bidirecional > comentário one-way | Se não, pular PR 15 | **SIM — chat bidirecional** |
 | H10 | Aluno pede Apple Watch o suficiente para priorizar | Se sim, aprofundar 10.5 como diferencial | **SIM — wearables como diferencial** |
 
 ### 13.1 Próximo ciclo de implementação (branch `feat/push-wearables-url-only`)
@@ -465,8 +465,9 @@ HealthMetricSample {
 Escopo derivado das decisões acima:
 
 1. **Push (H5)** — endurecer 10.3: FCM em staging, worker outbox confiável, eventos mínimos estáveis; lembrete de inatividade só se ainda fizer sentido após smoke.
-2. **Wearables (H10)** — aprofundar 10.5 como diferencial (contrato, idempotência, leitura para personal, LGPD no `DELETE /me`); app nativo continua dono do HealthKit/Health Connect.
-3. **Vídeo (H8)** — manter apenas `Exercise.videoUrl` (https); **não** priorizar S3/multipart/thumbnail/ciclo de vida de upload de vídeo neste ciclo.
+2. **Chat (H9)** — bidirecional completo para o app: aluno abre thread, `unreadCount`, marcar como lida, push `CHAT_MESSAGE_RECEIVED` (já na base).
+3. **Wearables (H10)** — diferencial: query por janela (`from`/`to`), summary por sessão, batch transacional, LGPD no `DELETE /me`; app nativo continua dono do HealthKit/Health Connect.
+4. **Vídeo (H8)** — manter apenas `Exercise.videoUrl` (https); **não** priorizar S3/multipart/thumbnail/ciclo de vida de upload de vídeo neste ciclo.
 
 Base: `main` remota pós-merge do PR #1 (fases 0–4).
 

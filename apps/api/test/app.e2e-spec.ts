@@ -45,6 +45,7 @@ describe('Open Gym Backend MVP (e2e)', () => {
   }
 
   beforeAll(async () => {
+    jest.setTimeout(60_000);
     process.env.NODE_ENV = 'test';
     process.env.AUTH_DISABLED = 'false';
     process.env.UPLOAD_DIR = uploadTestDir;
@@ -1499,6 +1500,12 @@ describe('Open Gym Backend MVP (e2e)', () => {
       .post(`/v1/students/${student.id}/chat/thread`)
       .set('Authorization', `Bearer ${trainer.accessToken}`)
       .expect(201);
+    const studentThread = await request(app.getHttpServer())
+      .post(`/v1/me/trainers/${trainer.id}/chat/thread`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(201);
+    expect(studentThread.body.id).toBe(thread.body.id);
+
     const sent = await request(app.getHttpServer())
       .post(`/v1/chat/threads/${thread.body.id}/messages`)
       .set('Authorization', `Bearer ${trainer.accessToken}`)
@@ -1506,13 +1513,39 @@ describe('Open Gym Backend MVP (e2e)', () => {
       .expect(201);
     expect(sent.body.body).toBe('Como foi o treino?');
 
+    const studentReply = await request(app.getHttpServer())
+      .post(`/v1/chat/threads/${thread.body.id}/messages`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ body: 'Foi bem, carga ok.' })
+      .expect(201);
+    expect(studentReply.body.body).toBe('Foi bem, carga ok.');
+
     const messages = await request(app.getHttpServer())
       .get(`/v1/chat/threads/${thread.body.id}/messages`)
       .set('Authorization', `Bearer ${student.accessToken}`)
       .expect(200);
-    expect(messages.body.items.length).toBe(1);
+    expect(messages.body.items.length).toBe(2);
+
+    const studentThreadsBeforeRead = await request(app.getHttpServer())
+      .get('/v1/me/chat/threads')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+    expect(studentThreadsBeforeRead.body.items[0].unreadCount).toBeGreaterThanOrEqual(1);
+
+    const marked = await request(app.getHttpServer())
+      .post(`/v1/chat/threads/${thread.body.id}/read`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+    expect(marked.body.marked).toBeGreaterThanOrEqual(1);
+
+    const studentThreadsAfterRead = await request(app.getHttpServer())
+      .get('/v1/me/chat/threads')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+    expect(studentThreadsAfterRead.body.items[0].unreadCount).toBe(0);
 
     const metricId = randomUUID();
+    const metricId2 = randomUUID();
     const batch = await request(app.getHttpServer())
       .post('/v1/me/health-metrics/batch')
       .set('Authorization', `Bearer ${student.accessToken}`)
@@ -1528,10 +1561,20 @@ describe('Open Gym Backend MVP (e2e)', () => {
             sessionId,
             rawRef: `hk-${metricId}`,
           },
+          {
+            id: metricId2,
+            type: 'HEART_RATE',
+            recordedAt: '2026-12-01T18:20:00.000Z',
+            value: 160,
+            unit: 'bpm',
+            source: 'APPLE_WATCH',
+            sessionId,
+            rawRef: `hk-${metricId2}`,
+          },
         ],
       })
       .expect(201);
-    expect(batch.body.created).toBe(1);
+    expect(batch.body.created).toBe(2);
 
     const replay = await request(app.getHttpServer())
       .post('/v1/me/health-metrics/batch')
@@ -1557,7 +1600,36 @@ describe('Open Gym Backend MVP (e2e)', () => {
       .get(`/v1/me/workout-sessions/${sessionId}/health-metrics`)
       .set('Authorization', `Bearer ${student.accessToken}`)
       .expect(200);
-    expect(metrics.body.items).toHaveLength(1);
+    expect(metrics.body.items).toHaveLength(2);
+
+    const window = await request(app.getHttpServer())
+      .get('/v1/me/health-metrics')
+      .query({ from: '2026-11-01T00:00:00.000Z', to: '2026-12-31T23:59:59.000Z', type: 'HEART_RATE' })
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+    expect(window.body.items.length).toBeGreaterThanOrEqual(2);
+
+    const trainerWindow = await request(app.getHttpServer())
+      .get(`/v1/students/${student.id}/health-metrics`)
+      .query({ from: '2026-11-01T00:00:00.000Z', to: '2026-12-31T23:59:59.000Z' })
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    expect(trainerWindow.body.items.length).toBeGreaterThanOrEqual(2);
+
+    const summary = await request(app.getHttpServer())
+      .get(`/v1/me/workout-sessions/${sessionId}/health-metrics/summary`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+    expect(summary.body.sessionId).toBe(sessionId);
+    expect(summary.body.byType[0].type).toBe('HEART_RATE');
+    expect(summary.body.byType[0].min).toBe(140);
+    expect(summary.body.byType[0].max).toBe(160);
+
+    const trainerSummary = await request(app.getHttpServer())
+      .get(`/v1/students/${student.id}/workout-sessions/${sessionId}/health-metrics/summary`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    expect(trainerSummary.body.byType[0].avg).toBe(150);
 
     const ownedMedia = await request(app.getHttpServer())
       .get('/v1/me/media')

@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { UserRole } from '@open-gym/domain';
@@ -31,6 +41,17 @@ export class ChatController {
     return this.chatService.openOrGetStudentThread(user.id, studentId);
   }
 
+  @Post('me/trainers/:id/chat/thread')
+  @Roles(UserRole.TRAINEE)
+  @ApiOperation({ summary: 'Open or get chat thread with an active trainer' })
+  @ApiResponse({ status: 201, description: 'Chat thread ready' })
+  openTrainerThread(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) trainerId: string,
+  ) {
+    return this.chatService.openOrGetTrainerThread(user.id, trainerId);
+  }
+
   @Get('chat/threads/:id/messages')
   @ApiOperation({ summary: 'List messages in a chat thread' })
   @ApiResponse({ status: 200, description: 'Paginated messages' })
@@ -52,5 +73,16 @@ export class ChatController {
     @Body() dto: SendChatMessageDto,
   ) {
     return this.chatService.sendMessage(user.id, threadId, dto);
+  }
+
+  @Post('chat/threads/:id/read')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Mark unread messages from the other participant as read' })
+  @ApiResponse({ status: 200, description: 'Messages marked as read' })
+  markRead(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) threadId: string,
+  ) {
+    return this.chatService.markThreadRead(user.id, threadId);
   }
 }
