@@ -7,9 +7,11 @@ import {
   IsEnum,
   IsOptional,
   IsString,
+  IsUrl,
   IsUUID,
   MaxLength,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { CursorPaginationQueryDto } from '../../common/pagination/pagination-query.dto';
@@ -54,6 +56,15 @@ export class CreateExerciseDto {
   @Type(() => ExerciseMuscleInputDto)
   muscles?: ExerciseMuscleInputDto[];
 
+  @ApiPropertyOptional({
+    example: 'https://youtube.com/watch?v=abc',
+    description: 'External https video URL (no upload)',
+  })
+  @IsOptional()
+  @IsUrl({ protocols: ['https'], require_protocol: true })
+  @MaxLength(2048)
+  videoUrl?: string;
+
   @ApiPropertyOptional({ type: [String], description: 'Ordered list of authorized media asset IDs' })
   @IsOptional()
   @IsArray()
@@ -87,6 +98,17 @@ export class UpdateExerciseDto {
   @IsOptional()
   @IsEnum(ExerciseType)
   exerciseType?: ExerciseType;
+
+  @ApiPropertyOptional({
+    example: 'https://youtube.com/watch?v=abc',
+    nullable: true,
+    description: 'External https video URL; null clears the field',
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsUrl({ protocols: ['https'], require_protocol: true })
+  @MaxLength(2048)
+  videoUrl?: string | null;
 
   @ApiPropertyOptional({ type: [ExerciseMuscleInputDto] })
   @IsOptional()

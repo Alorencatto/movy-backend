@@ -3,6 +3,7 @@ import { PlannedSetType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsEnum,
   IsInt,
   IsNumber,
@@ -17,6 +18,14 @@ import {
 } from 'class-validator';
 
 export class PlannedSetInputDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Existing planned set ID to preserve across revisions',
+  })
+  @IsOptional()
+  @IsUUID()
+  id?: string;
+
   @ApiProperty({ example: 1, minimum: 1 })
   @IsInt()
   @Min(1)
@@ -50,6 +59,14 @@ export class PlannedSetInputDto {
 }
 
 export class WorkoutExerciseInputDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Existing workout-exercise ID to preserve across revisions',
+  })
+  @IsOptional()
+  @IsUUID()
+  id?: string;
+
   @ApiProperty({ format: 'uuid' })
   @IsUUID()
   exerciseId!: string;
@@ -137,4 +154,42 @@ export class ReplaceRoutineDto {
   @ValidateNested({ each: true })
   @Type(() => WorkoutInputDto)
   workouts!: WorkoutInputDto[];
+}
+
+export class CopyRoutineDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Student to receive the copied ASSIGNED routine (requires active link)',
+  })
+  @IsOptional()
+  @IsUUID()
+  targetTraineeId?: string;
+
+  @ApiPropertyOptional({
+    description: 'When true, creates a TEMPLATE owned by the author',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  asTemplate?: boolean;
+
+  @ApiPropertyOptional({ minLength: 2, maxLength: 150 })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(150)
+  name?: string;
+}
+
+export class ApplyRoutineTemplateDto {
+  @ApiProperty({ format: 'uuid', description: 'Actively linked student that will receive the draft' })
+  @IsUUID()
+  traineeId!: string;
+
+  @ApiPropertyOptional({ minLength: 2, maxLength: 150 })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(150)
+  name?: string;
 }

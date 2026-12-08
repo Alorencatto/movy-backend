@@ -1,14 +1,18 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ErrorCode } from '@open-gym/domain';
 import { Prisma } from '@prisma/client';
 import { hashCanonicalPayload } from '../common/crypto/crypto.util';
 import { AppException } from '../common/errors/app.exception';
 import { buildPaginatedResponse, decodeCursor } from '../common/pagination/cursor';
 import type { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
+import type { EnvConfig } from '../config/env.schema';
 import { PrismaService } from '../database/prisma.service';
 import { HistoryService } from '../history/history.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/push.types';
 import { RelationshipsService } from '../relationships/relationships.service';
-import type { SubmitWorkoutSessionDto } from './dto/workout-sessions.dto';
+import type { PatchWorkoutSessionDto, SubmitWorkoutSessionDto } from './dto/workout-sessions.dto';
 
 interface WorkoutCursor {
   position: number;
@@ -37,11 +41,19 @@ type SessionWithDetails = Prisma.WorkoutSessionGetPayload<{
 
 @Injectable()
 export class WorkoutSessionsService {
+  private readonly editWindowDays: number;
+  private readonly maxDurationHours: number;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly relationshipsService: RelationshipsService,
     private readonly historyService: HistoryService,
-  ) {}
+    private readonly notificationsService: NotificationsService,
+    configService: ConfigService<EnvConfig, true>,
+  ) {
+    this.editWindowDays = configService.get('SESSION_EDIT_WINDOW_DAYS', { infer: true });
+    this.maxDurationHours = configService.get('SESSION_MAX_DURATION_HOURS', { infer: true });
+  }
 
   async listAvailableWorkouts(userId: string, query: CursorPaginationQueryDto) {
     const limit = query.limit ?? 20;
@@ -135,6 +147,7 @@ export class WorkoutSessionsService {
                 instructions: true,
                 category: true,
                 exerciseType: true,
+                videoUrl: true,
                 muscles: {
                   select: {
                     role: true,
@@ -202,6 +215,7 @@ export class WorkoutSessionsService {
             instructions: we.exercise.instructions,
             category: we.exercise.category,
             exerciseType: we.exercise.exerciseType,
+            videoUrl: we.exercise.videoUrl,
             muscles: we.exercise.muscles.map((m) => ({
               id: m.muscle.id,
               name: m.muscle.name,
@@ -244,13 +258,7 @@ export class WorkoutSessionsService {
       );
     }
 
-    if (finishedAt < startedAt) {
-      throw new AppException(
-        HttpStatus.BAD_REQUEST,
-        ErrorCode.VALIDATION_ERROR,
-        'finishedAt must be greater than or equal to startedAt.',
-      );
-    }
+    this.assertValidSessionWindow(startedAt, finishedAt);
 
     this.validateSessionStructure(dto);
     const requestHash = this.computeSessionRequestHash(dto, startedAt, finishedAt);
@@ -285,7 +293,15 @@ export class WorkoutSessionsService {
       },
     });
 
-    if (!workout || workout.routine.traineeId !== userId) {
+    if (!workout) {
+      throw new AppException(
+        HttpStatus.NOT_FOUND,
+        ErrorCode.WORKOUT_UNAVAILABLE,
+        'Workout is no longer available. Keep local session data until resolved.',
+      );
+    }
+
+    if (workout.routine.traineeId !== userId) {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Workout not found.');
     }
 
@@ -378,6 +394,7 @@ export class WorkoutSessionsService {
               reps: s.reps ?? null,
               loadKg: s.loadKg ?? null,
               durationSeconds: s.durationSeconds ?? null,
+              notes: s.notes?.trim() || null,
               completedAt: s.completedAt ? new Date(s.completedAt) : finishedAt,
             })),
           });
@@ -388,6 +405,19 @@ export class WorkoutSessionsService {
           include: SESSION_DETAIL_INCLUDE,
         });
       });
+
+      if (workout.routine.authorId !== userId) {
+        await this.notificationsService.enqueue(
+          workout.routine.authorId,
+          NotificationType.WORKOUT_SESSION_COMPLETED,
+          {
+            sessionId: saved.id,
+            traineeId: userId,
+            workoutName: saved.workoutNameSnapshot,
+            message: `${saved.workoutNameSnapshot} foi concluído.`,
+          },
+        );
+      }
 
       return {
         created: true,
@@ -443,9 +473,95 @@ export class WorkoutSessionsService {
     return this.serializeSession(session);
   }
 
+  async patchOwnSession(userId: string, sessionId: string, dto: PatchWorkoutSessionDto) {
+    if (
+      dto.startedAt === undefined &&
+      dto.finishedAt === undefined &&
+      dto.feedback === undefined
+    ) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        'At least one of startedAt, finishedAt, or feedback is required.',
+      );
+    }
+
+    const session = await this.prisma.workoutSession.findFirst({
+      where: {
+        id: sessionId,
+        traineeId: userId,
+      },
+      include: SESSION_DETAIL_INCLUDE,
+    });
+
+    if (!session) {
+      throw new AppException(
+        HttpStatus.NOT_FOUND,
+        ErrorCode.NOT_FOUND,
+        'Workout session not found.',
+      );
+    }
+
+    const editDeadline = new Date(
+      session.createdAt.getTime() + this.editWindowDays * 24 * 60 * 60 * 1000,
+    );
+    if (Date.now() > editDeadline.getTime()) {
+      throw new AppException(
+        HttpStatus.CONFLICT,
+        ErrorCode.VALIDATION_ERROR,
+        `Session can only be edited within ${this.editWindowDays} days of creation.`,
+      );
+    }
+
+    const startedAt = dto.startedAt ? new Date(dto.startedAt) : session.startedAt;
+    const finishedAt = dto.finishedAt ? new Date(dto.finishedAt) : session.finishedAt;
+
+    if (Number.isNaN(startedAt.getTime()) || Number.isNaN(finishedAt.getTime())) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        'Invalid session timestamps.',
+      );
+    }
+
+    this.assertValidSessionWindow(startedAt, finishedAt);
+
+    const updated = await this.prisma.workoutSession.update({
+      where: { id: session.id },
+      data: {
+        startedAt,
+        finishedAt,
+        ...(dto.feedback !== undefined ? { feedback: dto.feedback?.trim() || null } : {}),
+        editedAt: new Date(),
+      },
+      include: SESSION_DETAIL_INCLUDE,
+    });
+
+    return this.serializeSession(updated);
+  }
+
   async listStudentSessions(trainerId: string, studentId: string, query: CursorPaginationQueryDto) {
     await this.relationshipsService.assertActiveLink(trainerId, studentId);
     return this.listSessionsForTrainee(studentId, query);
+  }
+
+  private assertValidSessionWindow(startedAt: Date, finishedAt: Date): void {
+    if (finishedAt < startedAt) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        'finishedAt must be greater than or equal to startedAt.',
+      );
+    }
+
+    const maxMs = this.maxDurationHours * 60 * 60 * 1000;
+    if (finishedAt.getTime() - startedAt.getTime() > maxMs) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        `Session duration cannot exceed ${this.maxDurationHours} hours.`,
+      );
+    }
   }
 
   private async listSessionsForTrainee(traineeId: string, query: CursorPaginationQueryDto) {
@@ -579,6 +695,7 @@ export class WorkoutSessionsService {
               reps: s.reps ?? null,
               loadKg: s.loadKg !== undefined && s.loadKg !== null ? Number(s.loadKg.toFixed(2)) : null,
               durationSeconds: s.durationSeconds ?? null,
+              notes: s.notes?.trim() || null,
               completedAt: s.completedAt ? new Date(s.completedAt).toISOString() : null,
             })),
         })),
@@ -597,6 +714,7 @@ export class WorkoutSessionsService {
       finishedAt: session.finishedAt.toISOString(),
       status: session.status,
       feedback: session.feedback,
+      editedAt: session.editedAt ? session.editedAt.toISOString() : null,
       createdAt: session.createdAt.toISOString(),
       exercises: session.exercises.map((ex) => ({
         id: ex.id,
@@ -611,6 +729,7 @@ export class WorkoutSessionsService {
           reps: s.reps,
           loadKg: s.loadKg !== null ? Number(s.loadKg) : null,
           durationSeconds: s.durationSeconds,
+          notes: s.notes,
           completedAt: s.completedAt ? s.completedAt.toISOString() : null,
         })),
       })),

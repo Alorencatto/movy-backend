@@ -14,7 +14,12 @@ import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagg
 import { UserRole } from '@open-gym/domain';
 import { type AuthUser, CurrentUser, Roles } from '../common/auth/decorators';
 import { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
-import { CreateRoutineDto, ReplaceRoutineDto } from './dto/routines.dto';
+import {
+  ApplyRoutineTemplateDto,
+  CopyRoutineDto,
+  CreateRoutineDto,
+  ReplaceRoutineDto,
+} from './dto/routines.dto';
 import { RoutinesService } from './routines.service';
 
 @ApiTags('Routines')
@@ -24,16 +29,35 @@ export class RoutinesController {
   constructor(private readonly routinesService: RoutinesService) {}
 
   @Get('me/routines')
-  @ApiOperation({ summary: 'List routines owned by or assigned to the authenticated user' })
+  @ApiOperation({ summary: 'List ASSIGNED routines owned by or assigned to the authenticated user' })
   listOwn(@CurrentUser() user: AuthUser, @Query() query: CursorPaginationQueryDto) {
     return this.routinesService.listOwnRoutines(user.id, query);
   }
 
   @Post('me/routines')
-  @ApiOperation({ summary: 'Create a self-authored routine' })
+  @ApiOperation({ summary: 'Create a self-authored ASSIGNED routine' })
   @ApiResponse({ status: 201, description: 'Routine created' })
   createOwn(@CurrentUser() user: AuthUser, @Body() dto: CreateRoutineDto) {
     return this.routinesService.createRoutine(user.id, user.id, dto);
+  }
+
+  @Get('me/routine-templates')
+  @Roles(UserRole.PERSONAL)
+  @ApiOperation({ summary: 'List TEMPLATE routines owned by the authenticated personal' })
+  listTemplates(@CurrentUser() user: AuthUser, @Query() query: CursorPaginationQueryDto) {
+    return this.routinesService.listTemplates(user.id, query);
+  }
+
+  @Post('routine-templates/:id/apply')
+  @Roles(UserRole.PERSONAL)
+  @ApiOperation({ summary: 'Apply a TEMPLATE routine to an actively linked student as DRAFT' })
+  @ApiResponse({ status: 201, description: 'Assigned draft created from template' })
+  applyTemplate(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: ApplyRoutineTemplateDto,
+  ) {
+    return this.routinesService.applyTemplate(user.id, id, dto);
   }
 
   @Get('students/:id/routines')
@@ -66,7 +90,7 @@ export class RoutinesController {
   }
 
   @Put('routines/:id')
-  @ApiOperation({ summary: 'Atomically replace routine plan using baseRevision optimistic lock' })
+  @ApiOperation({ summary: 'Upsert routine plan using baseRevision optimistic lock' })
   @ApiResponse({ status: 200, description: 'Routine updated and revision incremented' })
   @ApiResponse({ status: 409, description: 'Revision conflict' })
   replaceRoutine(
@@ -77,9 +101,22 @@ export class RoutinesController {
     return this.routinesService.replaceRoutine(user.id, id, dto);
   }
 
+  @Post('routines/:id/copy')
+  @ApiOperation({
+    summary: 'Copy a routine (duplicate, copy to student, or save as TEMPLATE)',
+  })
+  @ApiResponse({ status: 201, description: 'Routine copied' })
+  copyRoutine(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: CopyRoutineDto,
+  ) {
+    return this.routinesService.copyRoutine(user.id, id, dto);
+  }
+
   @Post('routines/:id/activate')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Activate routine for its trainee' })
+  @ApiOperation({ summary: 'Activate ASSIGNED routine for its trainee' })
   activateRoutine(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.routinesService.activateRoutine(user.id, id);
   }

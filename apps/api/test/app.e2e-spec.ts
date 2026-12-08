@@ -49,6 +49,11 @@ describe('Open Gym Backend MVP (e2e)', () => {
     process.env.AUTH_DISABLED = 'false';
     process.env.UPLOAD_DIR = uploadTestDir;
     process.env.UPLOAD_MAX_BYTES = '102400'; // 100 KB for fast limit testing
+    process.env.VIDEO_UPLOAD_MAX_BYTES = '102400';
+    process.env.STORAGE_DRIVER = 'local';
+    process.env.EMAIL_PROVIDER = 'noop';
+    process.env.PUSH_PROVIDER = 'noop';
+    process.env.OUTBOX_POLL_INTERVAL_MS = '0';
     process.env.THROTTLE_LIMIT = '1000';
 
     const { AppModule } = await import('../src/app.module');
@@ -63,7 +68,14 @@ describe('Open Gym Backend MVP (e2e)', () => {
 
     prisma = app.get(PrismaService);
 
-    // Ensure at least one global exercise exists for tests
+    // Ensure at least one muscle and one global exercise exist for tests
+    const muscleCount = await prisma.muscle.count();
+    if (muscleCount === 0) {
+      await prisma.muscle.create({
+        data: { name: 'Quadríceps', slug: 'quadriceps' },
+      });
+    }
+
     const existingGlobal = await prisma.exercise.findFirst({
       where: { ownerId: null, status: 'ACTIVE' },
       select: { id: true },
@@ -809,6 +821,753 @@ describe('Open Gym Backend MVP (e2e)', () => {
     await request(app.getHttpServer())
       .get(`/v1/media/${mediaId}`)
       .set('Authorization', `Bearer ${linkedStudent.accessToken}`)
+      .expect(200);
+
+    // Signed URL works without Bearer; invalid/expired signatures return 404
+    const signed = await request(app.getHttpServer())
+      .post(`/v1/media/${mediaId}/signed-url`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(201);
+
+    expect(signed.body.path).toContain(`/v1/public/media/${mediaId}?exp=`);
+    expect(signed.body.expiresAt).toBeDefined();
+
+    await request(app.getHttpServer()).get(signed.body.path).expect(200);
+
+    await request(app.getHttpServer())
+      .get(`/v1/public/media/${mediaId}?exp=${Math.floor(Date.now() / 1000) + 300}&sig=invalid`)
+      .expect(404);
+
+    await request(app.getHttpServer())
+      .post(`/v1/media/${mediaId}/signed-url`)
+      .set('Authorization', `Bearer ${stranger.accessToken}`)
+      .expect(404);
+  });
+
+  it('Test 10: Phase 0 — muscles, trainers on accept, hide DRAFT from student', async () => {
+    const trainer = await registerUser('Phase0 Trainer', 'pt0', ['PERSONAL']);
+    const student = await registerUser('Phase0 Student', 'st0', ['TRAINEE']);
+
+    const muscles = await request(app.getHttpServer())
+      .get('/v1/muscles')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+
+    expect(Array.isArray(muscles.body.items)).toBe(true);
+    expect(muscles.body.items.length).toBeGreaterThan(0);
+    expect(muscles.body.items[0]).toEqual(
+      expect.objectContaining({
+        id: expect.any(String),
+        name: expect.any(String),
+        slug: expect.any(String),
+      }),
+    );
+
+    const inv = await request(app.getHttpServer())
+      .post('/v1/invitations')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({})
+      .expect(201);
+
+    const accepted = await request(app.getHttpServer())
+      .post('/v1/invitations/accept')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ token: inv.body.token })
+      .expect(200);
+
+    expect(accepted.body.trainer).toEqual({
+      id: trainer.id,
+      name: 'Phase0 Trainer',
+    });
+
+    const trainers = await request(app.getHttpServer())
+      .get('/v1/me/trainers')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+
+    expect(trainers.body.items).toEqual([
+      expect.objectContaining({
+        trainerId: trainer.id,
+        name: 'Phase0 Trainer',
+        linkId: accepted.body.linkId,
+      }),
+    ]);
+
+    const draft = await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/routines`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({
+        name: 'Rascunho oculto',
+        workouts: [
+          {
+            name: 'A',
+            position: 1,
+            exercises: [
+              {
+                exerciseId: globalExerciseId,
+                position: 1,
+                plannedSets: [{ position: 1, type: 'WORK', targetReps: 8 }],
+              },
+            ],
+          },
+        ],
+      })
+      .expect(201);
+
+    expect(draft.body.status).toBe('DRAFT');
+
+    await request(app.getHttpServer())
+      .get(`/v1/routines/${draft.body.id}`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(404);
+
+    const studentRoutines = await request(app.getHttpServer())
+      .get('/v1/me/routines')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+
+    expect(studentRoutines.body.items.find((r: { id: string }) => r.id === draft.body.id)).toBeUndefined();
+
+    await request(app.getHttpServer())
+      .get(`/v1/routines/${draft.body.id}`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post(`/v1/routines/${draft.body.id}/activate`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .get(`/v1/routines/${draft.body.id}`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+  });
+
+  it('Test 11: Phase 1 — lastWorkoutAt, copy/templates, upsert preserves workoutId', async () => {
+    const trainer = await registerUser('Phase1 Trainer', 'pt1', ['PERSONAL']);
+    const student = await registerUser('Phase1 Student', 'st1', ['TRAINEE']);
+
+    const inv = await request(app.getHttpServer())
+      .post('/v1/invitations')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({})
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/v1/invitations/accept')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ token: inv.body.token })
+      .expect(200);
+
+    const studentsBefore = await request(app.getHttpServer())
+      .get('/v1/students')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    const studentItem = studentsBefore.body.items.find(
+      (i: { studentId: string }) => i.studentId === student.id,
+    );
+    expect(studentItem.lastWorkoutAt).toBeNull();
+    expect(studentItem.daysSinceLastWorkout).toBeNull();
+
+    const created = await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/routines`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({
+        name: 'Plano Fase 1',
+        workouts: [
+          {
+            name: 'Treino A',
+            position: 1,
+            exercises: [
+              {
+                exerciseId: globalExerciseId,
+                position: 1,
+                plannedSets: [{ position: 1, type: 'WORK', targetReps: 10, targetLoadKg: 50 }],
+              },
+            ],
+          },
+        ],
+      })
+      .expect(201);
+
+    expect(created.body.kind).toBe('ASSIGNED');
+    const routineId = created.body.id as string;
+    const workoutId = created.body.workouts[0].id as string;
+    const workoutExerciseId = created.body.workouts[0].exercises[0].id as string;
+    const plannedSetId = created.body.workouts[0].exercises[0].plannedSets[0].id as string;
+
+    await request(app.getHttpServer())
+      .post(`/v1/routines/${routineId}/activate`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+
+    const asTemplate = await request(app.getHttpServer())
+      .post(`/v1/routines/${routineId}/copy`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({ asTemplate: true, name: 'Modelo Hipertrofia' })
+      .expect(201);
+    expect(asTemplate.body.kind).toBe('TEMPLATE');
+    expect(asTemplate.body.traineeId).toBe(trainer.id);
+    expect(asTemplate.body.workouts[0].id).not.toBe(workoutId);
+
+    const templates = await request(app.getHttpServer())
+      .get('/v1/me/routine-templates')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    expect(templates.body.items.some((t: { id: string }) => t.id === asTemplate.body.id)).toBe(
+      true,
+    );
+
+    const applied = await request(app.getHttpServer())
+      .post(`/v1/routine-templates/${asTemplate.body.id}/apply`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({ traineeId: student.id, name: 'Aplicado do modelo' })
+      .expect(201);
+    expect(applied.body.kind).toBe('ASSIGNED');
+    expect(applied.body.status).toBe('DRAFT');
+    expect(applied.body.traineeId).toBe(student.id);
+
+    const updated = await request(app.getHttpServer())
+      .put(`/v1/routines/${routineId}`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({
+        baseRevision: 1,
+        name: 'Plano Fase 1 editado',
+        workouts: [
+          {
+            id: workoutId,
+            name: 'Treino A editado',
+            position: 1,
+            exercises: [
+              {
+                id: workoutExerciseId,
+                exerciseId: globalExerciseId,
+                position: 1,
+                notes: 'Manter histórico',
+                plannedSets: [
+                  {
+                    id: plannedSetId,
+                    position: 1,
+                    type: 'WORK',
+                    targetReps: 12,
+                    targetLoadKg: 55,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      })
+      .expect(200);
+
+    expect(updated.body.workouts[0].id).toBe(workoutId);
+    expect(updated.body.workouts[0].exercises[0].id).toBe(workoutExerciseId);
+    expect(updated.body.workouts[0].exercises[0].plannedSets[0].id).toBe(plannedSetId);
+    expect(updated.body.revision).toBe(2);
+
+    await request(app.getHttpServer())
+      .post('/v1/me/workout-sessions')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({
+        id: randomUUID(),
+        workoutId,
+        routineRevision: 2,
+        workoutNameSnapshot: 'Treino A editado',
+        startedAt: '2026-12-08T10:00:00Z',
+        finishedAt: '2026-12-08T10:40:00Z',
+        exercises: [
+          {
+            id: randomUUID(),
+            exerciseId: globalExerciseId,
+            nameSnapshot: 'Agachamento',
+            position: 1,
+            sets: [
+              {
+                id: randomUUID(),
+                plannedSetId,
+                position: 1,
+                type: 'WORK',
+                reps: 12,
+                loadKg: 55,
+              },
+            ],
+          },
+        ],
+      })
+      .expect(201);
+
+    const session = await prisma.workoutSession.findFirst({
+      where: { traineeId: student.id, workoutId },
+      select: { workoutId: true, finishedAt: true },
+    });
+    expect(session?.workoutId).toBe(workoutId);
+
+    const studentsAfter = await request(app.getHttpServer())
+      .get(`/v1/students/${student.id}`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    expect(studentsAfter.body.lastWorkoutAt).toBe(session!.finishedAt.toISOString());
+    expect(typeof studentsAfter.body.daysSinceLastWorkout).toBe('number');
+  });
+
+  it('Test 12: Phase 2 — notes/DROP, videoUrl, PATCH session, WORKOUT_UNAVAILABLE', async () => {
+    const trainee = await registerUser('Phase2 Trainee', 'p2t', ['TRAINEE']);
+
+    const withVideo = await request(app.getHttpServer())
+      .post('/v1/exercises')
+      .set('Authorization', `Bearer ${trainee.accessToken}`)
+      .send({
+        name: 'Remada Unilateral',
+        category: 'back',
+        exerciseType: 'REPS',
+        videoUrl: 'https://cdn.example.com/remada.mp4',
+      })
+      .expect(201);
+    expect(withVideo.body.videoUrl).toBe('https://cdn.example.com/remada.mp4');
+    const exerciseId = withVideo.body.id as string;
+
+    await request(app.getHttpServer())
+      .post('/v1/exercises')
+      .set('Authorization', `Bearer ${trainee.accessToken}`)
+      .send({
+        name: 'Invalido',
+        category: 'back',
+        exerciseType: 'REPS',
+        videoUrl: 'http://insecure.example.com/x.mp4',
+      })
+      .expect(400);
+
+    const routine = await request(app.getHttpServer())
+      .post('/v1/me/routines')
+      .set('Authorization', `Bearer ${trainee.accessToken}`)
+      .send({
+        name: 'Plano Fase 2',
+        workouts: [
+          {
+            name: 'Treino B',
+            position: 1,
+            exercises: [
+              {
+                exerciseId,
+                position: 1,
+                plannedSets: [
+                  { position: 1, type: 'WORK', targetReps: 10, targetLoadKg: 40 },
+                  { position: 2, type: 'DROP', targetReps: 8, targetLoadKg: 30 },
+                ],
+              },
+            ],
+          },
+        ],
+      })
+      .expect(201);
+
+    const routineId = routine.body.id as string;
+    const workoutId = routine.body.workouts[0].id as string;
+    expect(routine.body.workouts[0].exercises[0].plannedSets[1].type).toBe('DROP');
+
+    await request(app.getHttpServer())
+      .post(`/v1/routines/${routineId}/activate`)
+      .set('Authorization', `Bearer ${trainee.accessToken}`)
+      .expect(200);
+
+    const offline = await request(app.getHttpServer())
+      .get(`/v1/me/workouts/${workoutId}/offline-package`)
+      .set('Authorization', `Bearer ${trainee.accessToken}`)
+      .expect(200);
+    expect(offline.body.workout.exercises[0].exercise.videoUrl).toBe(
+      'https://cdn.example.com/remada.mp4',
+    );
+
+    const sessionId = randomUUID();
+    const submitted = await request(app.getHttpServer())
+      .post('/v1/me/workout-sessions')
+      .set('Authorization', `Bearer ${trainee.accessToken}`)
+      .send({
+        id: sessionId,
+        workoutId,
+        routineRevision: 1,
+        workoutNameSnapshot: 'Treino B',
+        startedAt: '2026-12-08T11:00:00Z',
+        finishedAt: '2026-12-08T11:40:00Z',
+        exercises: [
+          {
+            id: randomUUID(),
+            exerciseId,
+            nameSnapshot: 'Remada Unilateral',
+            position: 1,
+            sets: [
+              {
+                id: randomUUID(),
+                position: 1,
+                type: 'WORK',
+                reps: 10,
+                loadKg: 40,
+                notes: 'boa forma',
+              },
+              {
+                id: randomUUID(),
+                position: 2,
+                type: 'DROP',
+                reps: 8,
+                loadKg: 30,
+                notes: 'drop até a falha',
+              },
+            ],
+          },
+        ],
+      })
+      .expect(201);
+
+    expect(submitted.body.editedAt).toBeNull();
+    expect(submitted.body.exercises[0].sets).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'WORK', notes: 'boa forma' }),
+        expect.objectContaining({ type: 'DROP', notes: 'drop até a falha' }),
+      ]),
+    );
+
+    const patched = await request(app.getHttpServer())
+      .patch(`/v1/me/workout-sessions/${sessionId}`)
+      .set('Authorization', `Bearer ${trainee.accessToken}`)
+      .send({
+        finishedAt: '2026-12-08T11:50:00Z',
+        feedback: 'ajuste de horário',
+      })
+      .expect(200);
+    expect(patched.body.finishedAt).toBe('2026-12-08T11:50:00.000Z');
+    expect(patched.body.feedback).toBe('ajuste de horário');
+    expect(patched.body.editedAt).toBeTruthy();
+
+    const history = await request(app.getHttpServer())
+      .get(`/v1/me/exercises/${exerciseId}/history`)
+      .set('Authorization', `Bearer ${trainee.accessToken}`)
+      .expect(200);
+    expect(history.body.items[0].sets.some((s: { type: string }) => s.type === 'DROP')).toBe(true);
+    expect(history.body.items[0].sets.some((s: { notes: string | null }) => s.notes === 'drop até a falha')).toBe(
+      true,
+    );
+
+    // Posição diferente evita reuse por position no upsert; o treino antigo é deletado.
+    await request(app.getHttpServer())
+      .put(`/v1/routines/${routineId}`)
+      .set('Authorization', `Bearer ${trainee.accessToken}`)
+      .send({
+        baseRevision: 1,
+        name: 'Plano Fase 2 sem treino antigo',
+        workouts: [
+          {
+            name: 'Treino C novo',
+            position: 2,
+            exercises: [
+              {
+                exerciseId,
+                position: 1,
+                plannedSets: [{ position: 1, type: 'WORK', targetReps: 8, targetLoadKg: 35 }],
+              },
+            ],
+          },
+        ],
+      })
+      .expect(200);
+
+    const gone = await prisma.workout.findUnique({ where: { id: workoutId }, select: { id: true } });
+    expect(gone).toBeNull();
+
+    const unavailable = await request(app.getHttpServer())
+      .post('/v1/me/workout-sessions')
+      .set('Authorization', `Bearer ${trainee.accessToken}`)
+      .send({
+        id: randomUUID(),
+        workoutId,
+        routineRevision: 1,
+        workoutNameSnapshot: 'Treino B',
+        startedAt: '2026-12-08T12:00:00Z',
+        finishedAt: '2026-12-08T12:30:00Z',
+        exercises: [
+          {
+            id: randomUUID(),
+            exerciseId,
+            nameSnapshot: 'Remada Unilateral',
+            position: 1,
+            sets: [{ id: randomUUID(), position: 1, type: 'WORK', reps: 8, loadKg: 35 }],
+          },
+        ],
+      })
+      .expect(404);
+    expect(unavailable.body.error.code).toBe('WORKOUT_UNAVAILABLE');
+  });
+
+  it('Test 13: Phase 3 — invitation email/resend and DELETE /me soft-delete', async () => {
+    const trainer = await registerUser('Phase3 Trainer', 'p3pt', ['PERSONAL']);
+    const student = await registerUser('Phase3 Student', 'p3st', ['TRAINEE']);
+
+    const invited = await request(app.getHttpServer())
+      .post('/v1/invitations')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({ email: student.email, expiresInHours: 48 })
+      .expect(201);
+
+    expect(invited.body.inviteeEmail).toBe(student.email);
+    expect(invited.body.emailDeliveryStatus).toBe('SENT');
+    expect(invited.body.lastEmailSentAt).toBeTruthy();
+    expect(typeof invited.body.token).toBe('string');
+    const invitationId = invited.body.id as string;
+    const firstToken = invited.body.token as string;
+
+    const students = await request(app.getHttpServer())
+      .get('/v1/students')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    const pending = students.body.pendingInvitations.find((i: { id: string }) => i.id === invitationId);
+    expect(pending.emailDeliveryStatus).toBe('SENT');
+    expect(pending.inviteeEmail).toBe(student.email);
+
+    const resent = await request(app.getHttpServer())
+      .post(`/v1/invitations/${invitationId}/resend`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({})
+      .expect(200);
+    expect(resent.body.token).not.toBe(firstToken);
+    expect(resent.body.emailDeliveryStatus).toBe('SENT');
+
+    await request(app.getHttpServer())
+      .post('/v1/invitations/accept')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ token: firstToken })
+      .expect(404);
+
+    await request(app.getHttpServer())
+      .post('/v1/invitations/accept')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ token: resent.body.token })
+      .expect(200);
+
+    const skipped = await request(app.getHttpServer())
+      .post('/v1/invitations')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({})
+      .expect(201);
+    expect(skipped.body.emailDeliveryStatus).toBe('SKIPPED');
+    expect(skipped.body.inviteeEmail).toBeNull();
+
+    await request(app.getHttpServer())
+      .post(`/v1/invitations/${skipped.body.id}/resend`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({})
+      .expect(400);
+
+    const deleted = await request(app.getHttpServer())
+      .delete('/v1/me')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ confirmEmail: student.email.toUpperCase() })
+      .expect(200);
+    expect(deleted.body.deleted).toBe(true);
+
+    await request(app.getHttpServer())
+      .get('/v1/me')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .post('/v1/auth/login')
+      .send({ email: student.email, password: student.password })
+      .expect(401);
+
+    const dbUser = await prisma.user.findUnique({
+      where: { id: student.id },
+      select: { status: true, email: true, name: true },
+    });
+    expect(dbUser?.status).toBe('DISABLED');
+    expect(dbUser?.email).toBe(`deleted+${student.id}@deleted.invalid`);
+    expect(dbUser?.name).toBe('Conta excluída');
+
+    const link = await prisma.trainerStudentLink.findFirst({
+      where: { trainerId: trainer.id, studentId: student.id },
+      select: { status: true },
+    });
+    expect(link?.status).toBe('ENDED');
+
+    await request(app.getHttpServer())
+      .delete('/v1/me')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({ confirmEmail: 'outro@example.com' })
+      .expect(400);
+  });
+
+  it('Test 14: Phase 4 — load evolution, push outbox, chat, health metrics, media list', async () => {
+    const trainer = await registerUser('Phase4 Trainer', 'p4pt', ['PERSONAL']);
+    const student = await registerUser('Phase4 Student', 'p4st', ['TRAINEE']);
+
+    const inv = await request(app.getHttpServer())
+      .post('/v1/invitations')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({})
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/v1/invitations/accept')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ token: inv.body.token })
+      .expect(200);
+
+    const device = await request(app.getHttpServer())
+      .post('/v1/me/device-tokens')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({ platform: 'ANDROID', token: `tok-${randomUUID()}`, appVersion: '1.0.0' })
+      .expect(201);
+    expect(device.body.id).toBeTruthy();
+
+    const routine = await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/routines`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({
+        name: 'Plano Fase 4',
+        workouts: [
+          {
+            name: 'Treino F4',
+            position: 1,
+            exercises: [
+              {
+                exerciseId: globalExerciseId,
+                position: 1,
+                plannedSets: [{ position: 1, type: 'WORK', targetReps: 8, targetLoadKg: 80 }],
+              },
+            ],
+          },
+        ],
+      })
+      .expect(201);
+    const routineId = routine.body.id as string;
+    const workoutId = routine.body.workouts[0].id as string;
+
+    await request(app.getHttpServer())
+      .post(`/v1/routines/${routineId}/activate`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+
+    const studentOutbox = await prisma.outboxNotification.findFirst({
+      where: { userId: student.id, type: 'ROUTINE_ASSIGNED_OR_ACTIVATED' },
+    });
+    expect(studentOutbox).toBeTruthy();
+
+    const sessionId = randomUUID();
+    await request(app.getHttpServer())
+      .post('/v1/me/workout-sessions')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({
+        id: sessionId,
+        workoutId,
+        routineRevision: 1,
+        workoutNameSnapshot: 'Treino F4',
+        startedAt: '2026-12-01T18:00:00Z',
+        finishedAt: '2026-12-01T18:40:00Z',
+        exercises: [
+          {
+            id: randomUUID(),
+            exerciseId: globalExerciseId,
+            nameSnapshot: 'Agachamento',
+            position: 1,
+            sets: [
+              { id: randomUUID(), position: 1, type: 'WORK', reps: 8, loadKg: 80 },
+              { id: randomUUID(), position: 2, type: 'DROP', reps: 10, loadKg: 60 },
+            ],
+          },
+        ],
+      })
+      .expect(201);
+
+    const trainerOutbox = await prisma.outboxNotification.findFirst({
+      where: { userId: trainer.id, type: 'WORKOUT_SESSION_COMPLETED' },
+    });
+    expect(trainerOutbox).toBeTruthy();
+
+    const evolution = await request(app.getHttpServer())
+      .get(`/v1/me/exercises/${globalExerciseId}/load-evolution`)
+      .query({ from: '2026-11-01T00:00:00.000Z', to: '2026-12-31T23:59:59.000Z', bucket: 'session' })
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+    expect(evolution.body.unit).toBe('kg');
+    expect(evolution.body.points.length).toBeGreaterThanOrEqual(1);
+    expect(evolution.body.points[0].bestLoadKg).toBe(80);
+
+    await request(app.getHttpServer())
+      .get(`/v1/students/${student.id}/exercises/${globalExerciseId}/load-evolution`)
+      .query({ from: '2026-11-01T00:00:00.000Z', to: '2026-12-31T23:59:59.000Z' })
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+
+    const thread = await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/chat/thread`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(201);
+    const sent = await request(app.getHttpServer())
+      .post(`/v1/chat/threads/${thread.body.id}/messages`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({ body: 'Como foi o treino?' })
+      .expect(201);
+    expect(sent.body.body).toBe('Como foi o treino?');
+
+    const messages = await request(app.getHttpServer())
+      .get(`/v1/chat/threads/${thread.body.id}/messages`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+    expect(messages.body.items.length).toBe(1);
+
+    const metricId = randomUUID();
+    const batch = await request(app.getHttpServer())
+      .post('/v1/me/health-metrics/batch')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({
+        samples: [
+          {
+            id: metricId,
+            type: 'HEART_RATE',
+            recordedAt: '2026-12-01T18:10:00.000Z',
+            value: 140,
+            unit: 'bpm',
+            source: 'APPLE_HEALTH',
+            sessionId,
+            rawRef: `hk-${metricId}`,
+          },
+        ],
+      })
+      .expect(201);
+    expect(batch.body.created).toBe(1);
+
+    const replay = await request(app.getHttpServer())
+      .post('/v1/me/health-metrics/batch')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({
+        samples: [
+          {
+            id: metricId,
+            type: 'HEART_RATE',
+            recordedAt: '2026-12-01T18:10:00.000Z',
+            value: 140,
+            unit: 'bpm',
+            source: 'APPLE_HEALTH',
+            sessionId,
+            rawRef: `hk-${metricId}`,
+          },
+        ],
+      })
+      .expect(201);
+    expect(replay.body.reused).toBe(1);
+
+    const metrics = await request(app.getHttpServer())
+      .get(`/v1/me/workout-sessions/${sessionId}/health-metrics`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+    expect(metrics.body.items).toHaveLength(1);
+
+    const ownedMedia = await request(app.getHttpServer())
+      .get('/v1/me/media')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+    expect(Array.isArray(ownedMedia.body.items)).toBe(true);
+
+    await request(app.getHttpServer())
+      .delete(`/v1/me/device-tokens/${device.body.id}`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
       .expect(200);
   });
 });

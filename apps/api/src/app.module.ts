@@ -3,16 +3,20 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuthModule } from './auth/auth.module';
+import { ChatModule } from './chat/chat.module';
 import { JwtAuthGuard } from './common/auth/jwt-auth.guard';
 import { RolesGuard } from './common/auth/roles.guard';
 import { GlobalExceptionFilter } from './common/filters/http-exception.filter';
 import { RequestLoggingMiddleware } from './common/middleware/request-id.middleware';
 import { type EnvConfig, validateEnv } from './config/env.schema';
 import { DatabaseModule } from './database/database.module';
+import { EmailModule } from './email/email.module';
 import { ExercisesModule } from './exercises/exercises.module';
+import { HealthMetricsModule } from './health-metrics/health-metrics.module';
 import { HealthModule } from './health/health.module';
 import { HistoryModule } from './history/history.module';
 import { MediaModule } from './media/media.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { RelationshipsModule } from './relationships/relationships.module';
 import { RoutinesModule } from './routines/routines.module';
 import { SharingModule } from './sharing/sharing.module';
@@ -35,6 +39,8 @@ import { WorkoutSessionsModule } from './workout-sessions/workout-sessions.modul
       ],
     }),
     DatabaseModule,
+    EmailModule,
+    NotificationsModule,
     HealthModule,
     AuthModule,
     UsersModule,
@@ -45,6 +51,8 @@ import { WorkoutSessionsModule } from './workout-sessions/workout-sessions.modul
     WorkoutSessionsModule,
     HistoryModule,
     SharingModule,
+    ChatModule,
+    HealthMetricsModule,
   ],
   providers: [
     {

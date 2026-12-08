@@ -19,8 +19,10 @@ export type ISODateString = string;
 
 export type UserRole = 'PERSONAL' | 'TRAINEE';
 
-/** Existe no banco, mas DISABLED ainda não é produzido por nenhum endpoint. */
+/** DISABLED é produzido por `DELETE /me` (soft-delete). */
 export type UserStatus = 'ACTIVE' | 'DISABLED';
+
+export type EmailDeliveryStatus = 'PENDING' | 'SENT' | 'FAILED' | 'SKIPPED';
 
 export type ExerciseType = 'REPS' | 'TIME' | 'BODYWEIGHT';
 
@@ -32,7 +34,9 @@ export type MuscleRole = 'PRIMARY' | 'SECONDARY';
 /** ARCHIVED existe no banco, mas ainda não há endpoint de arquivamento. */
 export type RoutineStatus = 'DRAFT' | 'ACTIVE' | 'ARCHIVED';
 
-export type PlannedSetType = 'WORK' | 'WARMUP';
+export type RoutineKind = 'ASSIGNED' | 'TEMPLATE';
+
+export type PlannedSetType = 'WORK' | 'WARMUP' | 'DROP';
 
 /** Único status existente hoje. */
 export type WorkoutSessionStatus = 'COMPLETED';
@@ -65,6 +69,7 @@ export type ErrorCode =
   | 'LINK_REVOKED'
   | 'ROUTINE_REVISION_CONFLICT'
   | 'IDEMPOTENCY_CONFLICT'
+  | 'WORKOUT_UNAVAILABLE'
   | 'PAYLOAD_TOO_LARGE'
   | 'RATE_LIMIT_EXCEEDED'
   | 'INTERNAL_ERROR';
@@ -159,12 +164,19 @@ export interface StudentListItem {
   studentId: UUID;
   name: string;
   acceptedAt: ISODateString;
+  /** Maior finishedAt das sessões do aluno, ou null. */
+  lastWorkoutAt: ISODateString | null;
+  /** Dias civis UTC desde lastWorkoutAt; null se nunca treinou. */
+  daysSinceLastWorkout: number | null;
 }
 
 export interface PendingInvitation {
   id: UUID;
   expiresAt: ISODateString;
   createdAt: ISODateString;
+  inviteeEmail: string | null;
+  emailDeliveryStatus: EmailDeliveryStatus;
+  lastEmailSentAt: ISODateString | null;
 }
 
 export interface StudentListResponse extends PaginatedResponse<StudentListItem> {
@@ -175,14 +187,33 @@ export interface StudentListResponse extends PaginatedResponse<StudentListItem> 
 export interface CreateInvitationRequest {
   /** Inteiro 1–720. Padrão 168 (7 dias). */
   expiresInHours?: number;
+  /** Opcional. Falha de envio não impede criar o convite. */
+  email?: string;
 }
 
 export interface InvitationCreated {
   id: UUID;
-  /** Aparece somente na criação. Guarde/envie por fora do app. */
+  /** Aparece na criação e no resend (token é rotacionado no resend). */
   token: string;
   expiresAt: ISODateString;
   createdAt: ISODateString;
+  inviteeEmail: string | null;
+  emailDeliveryStatus: EmailDeliveryStatus;
+  lastEmailSentAt: ISODateString | null;
+}
+
+export interface ResendInvitationRequest {
+  /** Obrigatório se o convite ainda não tem inviteeEmail. */
+  email?: string;
+}
+
+export interface DeleteAccountRequest {
+  /** Deve coincidir com o e-mail da conta (case-insensitive). */
+  confirmEmail: string;
+}
+
+export interface DeleteAccountResponse {
+  deleted: true;
 }
 
 export interface AcceptInvitationRequest {
@@ -195,6 +226,39 @@ export interface InvitationAccepted {
   studentId: UUID;
   status: 'ACTIVE';
   acceptedAt: ISODateString;
+  trainer: {
+    id: UUID;
+    name: string;
+  };
+}
+
+export interface TrainerListItem {
+  linkId: UUID;
+  trainerId: UUID;
+  name: string;
+  acceptedAt: ISODateString;
+}
+
+export interface TrainerListResponse {
+  items: TrainerListItem[];
+}
+
+export interface MuscleListItem {
+  id: UUID;
+  name: string;
+  slug: string;
+}
+
+export interface MuscleListResponse {
+  items: MuscleListItem[];
+}
+
+export interface MediaSignedUrlResponse {
+  /** Relative path including query, e.g. /v1/public/media/{id}?exp=...&sig=... */
+  path: string;
+  /** Absolute when PUBLIC_API_BASE_URL is set; otherwise equals path. */
+  url: string;
+  expiresAt: ISODateString;
 }
 
 export interface StudentSummary {
@@ -202,6 +266,8 @@ export interface StudentSummary {
   name: string;
   linkId: UUID;
   linkedAt: ISODateString;
+  lastWorkoutAt: ISODateString | null;
+  daysSinceLastWorkout: number | null;
 }
 
 export interface EndLinkResponse {
@@ -238,6 +304,8 @@ export interface ExerciseView {
   instructions: string | null;
   category: string;
   exerciseType: ExerciseType;
+  /** External https video URL; null when absent. */
+  videoUrl: string | null;
   status: ExerciseStatus;
   muscles: MuscleReference[];
   media: ExerciseMediaView[];
@@ -258,6 +326,8 @@ export interface CreateExerciseRequest {
   /** 2–80 caracteres; salvo em minúsculo. */
   category: string;
   exerciseType: ExerciseType;
+  /** https only. */
+  videoUrl?: string;
   muscles?: ExerciseMuscleInput[];
   /** A ordem define a position da mídia. */
   mediaIds?: UUID[];
@@ -268,6 +338,8 @@ export interface UpdateExerciseRequest {
   instructions?: string;
   category?: string;
   exerciseType?: ExerciseType;
+  /** https only; null clears. */
+  videoUrl?: string | null;
   /** Se enviado, substitui a lista inteira. */
   muscles?: ExerciseMuscleInput[];
   /** Se enviado, substitui a lista inteira. */
@@ -311,6 +383,7 @@ export interface RoutineSummary {
   traineeId: UUID;
   name: string;
   status: RoutineStatus;
+  kind: RoutineKind;
   revision: number;
   createdAt: ISODateString;
   updatedAt: ISODateString;
@@ -354,6 +427,7 @@ export interface RoutineDetail {
   traineeId: UUID;
   name: string;
   status: RoutineStatus;
+  kind: RoutineKind;
   revision: number;
   createdAt: ISODateString;
   updatedAt: ISODateString;
@@ -361,6 +435,8 @@ export interface RoutineDetail {
 }
 
 export interface PlannedSetInput {
+  /** Preserve across PUT when present and belonging to the routine. */
+  id?: UUID;
   /** 1–100. */
   position: number;
   type: PlannedSetType;
@@ -373,6 +449,8 @@ export interface PlannedSetInput {
 }
 
 export interface WorkoutExerciseInput {
+  /** Preserve across PUT when present and belonging to the workout. */
+  id?: UUID;
   exerciseId: UUID;
   /** 1–200. */
   position: number;
@@ -408,6 +486,17 @@ export interface ReplaceRoutineRequest {
   name: string;
   /** Obrigatório; [] remove todos os treinos. */
   workouts: WorkoutInput[];
+}
+
+export interface CopyRoutineRequest {
+  targetTraineeId?: UUID;
+  asTemplate?: boolean;
+  name?: string;
+}
+
+export interface ApplyRoutineTemplateRequest {
+  traineeId: UUID;
+  name?: string;
 }
 
 export interface ActivateRoutineResponse {
@@ -459,6 +548,7 @@ export interface OfflinePackageExercise {
     instructions: string | null;
     category: string;
     exerciseType: ExerciseType;
+    videoUrl: string | null;
     muscles: MuscleReference[];
     media: OfflinePackageExerciseMedia[];
   };
@@ -492,8 +582,16 @@ export interface SubmitSessionSetRequest {
   loadKg?: number | null;
   /** 0–86400. */
   durationSeconds?: number | null;
+  /** Máx. 500. */
+  notes?: string | null;
   /** Se omitido, o servidor grava finishedAt. */
   completedAt?: ISODateString | null;
+}
+
+export interface PatchWorkoutSessionRequest {
+  startedAt?: ISODateString;
+  finishedAt?: ISODateString;
+  feedback?: string | null;
 }
 
 export interface SubmitSessionExerciseRequest {
@@ -531,6 +629,7 @@ export interface SessionSetView {
   reps: number | null;
   loadKg: number | null;
   durationSeconds: number | null;
+  notes: string | null;
   completedAt: ISODateString | null;
 }
 
@@ -554,6 +653,7 @@ export interface WorkoutSessionView {
   finishedAt: ISODateString;
   status: WorkoutSessionStatus;
   feedback: string | null;
+  editedAt: ISODateString | null;
   createdAt: ISODateString;
   exercises: SessionExerciseView[];
 }
@@ -575,6 +675,7 @@ export interface ExerciseHistorySet {
   reps: number | null;
   loadKg: number | null;
   durationSeconds: number | null;
+  notes: string | null;
   completedAt: ISODateString | null;
 }
 
@@ -663,4 +764,89 @@ export interface HealthReadinessResponse {
   status: 'ready';
   database: 'ok';
   timestamp: ISODateString;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Fase 4 — load evolution, push, chat, health metrics                        */
+/* -------------------------------------------------------------------------- */
+
+export type LoadEvolutionBucket = 'session' | 'day' | 'week';
+export type PushPlatform = 'IOS' | 'ANDROID' | 'WEB';
+export type HealthMetricType = 'HEART_RATE' | 'ACTIVE_ENERGY' | 'STEPS' | 'WORKOUT_HEART_RATE';
+export type HealthMetricSource = 'APPLE_HEALTH' | 'APPLE_WATCH' | 'GOOGLE_FIT' | 'MANUAL';
+
+export interface LoadEvolutionPoint {
+  at: ISODateString;
+  sessionId: UUID;
+  bestLoadKg: number;
+  bestReps: number | null;
+  volumeKg: number;
+  setsCount: number;
+}
+
+export interface LoadEvolutionResponse {
+  exerciseId: UUID;
+  unit: 'kg';
+  bucket: LoadEvolutionBucket;
+  from: ISODateString;
+  to: ISODateString;
+  points: LoadEvolutionPoint[];
+}
+
+export interface UpsertDeviceTokenRequest {
+  platform: PushPlatform;
+  token: string;
+  appVersion?: string;
+}
+
+export interface DeviceTokenView {
+  id: UUID;
+  platform: PushPlatform;
+  appVersion: string | null;
+  lastSeenAt: ISODateString;
+  createdAt: ISODateString;
+}
+
+export interface ChatThreadSummary {
+  id: UUID;
+  trainerId: UUID;
+  studentId: UUID;
+  createdAt: ISODateString;
+  updatedAt: ISODateString;
+  lastMessage: {
+    id: UUID;
+    body: string;
+    senderId: UUID;
+    createdAt: ISODateString;
+  } | null;
+}
+
+export interface ChatMessageView {
+  id: UUID;
+  threadId: UUID;
+  senderId: UUID;
+  body: string;
+  createdAt: ISODateString;
+  readAt: ISODateString | null;
+}
+
+export interface HealthMetricSampleRequest {
+  id: UUID;
+  type: HealthMetricType;
+  recordedAt: ISODateString;
+  value: number;
+  unit: string;
+  source: HealthMetricSource;
+  sessionId?: UUID | null;
+  rawRef?: string | null;
+}
+
+export interface BatchHealthMetricsRequest {
+  samples: HealthMetricSampleRequest[];
+}
+
+export interface BatchHealthMetricsResponse {
+  created: number;
+  reused: number;
+  total: number;
 }

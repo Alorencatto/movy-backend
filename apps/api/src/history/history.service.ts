@@ -4,6 +4,13 @@ import { AppException } from '../common/errors/app.exception';
 import { buildPaginatedResponse, decodeCursor } from '../common/pagination/cursor';
 import type { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
 import { PrismaService } from '../database/prisma.service';
+import { RelationshipsService } from '../relationships/relationships.service';
+import type { LoadEvolutionQueryDto } from './dto/load-evolution.dto';
+import {
+  aggregateLoadEvolution,
+  assertLoadEvolutionWindow,
+  type LoadEvolutionBucket,
+} from './load-evolution.util';
 
 export interface ExerciseLastLoad {
   loadKg: number | null;
@@ -19,7 +26,10 @@ interface HistoryCursor {
 
 @Injectable()
 export class HistoryService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly relationshipsService: RelationshipsService,
+  ) {}
 
   async getLastLoadsForExercises(
     traineeId: string,
@@ -29,48 +39,50 @@ export class HistoryService {
     const map = new Map<string, ExerciseLastLoad>();
     if (uniqueIds.length === 0) return map;
 
-    // Query latest recorded WORK set (or any set if no WORK set) per exercise for this trainee
-    const rows = await this.prisma.sessionExercise.findMany({
-      where: {
-        exerciseId: { in: uniqueIds },
-        session: { traineeId },
-      },
-      orderBy: [{ session: { startedAt: 'desc' } }, { session: { createdAt: 'desc' } }],
-      select: {
-        exerciseId: true,
-        session: {
-          select: { finishedAt: true, startedAt: true },
-        },
-        sets: {
-          orderBy: { position: 'desc' },
-          select: {
-            type: true,
-            loadKg: true,
-            reps: true,
-            durationSeconds: true,
-            completedAt: true,
+    // One latest row per exercise — avoids the previous hard take(50) truncation.
+    await Promise.all(
+      uniqueIds.map(async (exerciseId) => {
+        const row = await this.prisma.sessionExercise.findFirst({
+          where: {
+            exerciseId,
+            session: { traineeId },
           },
-        },
-      },
-      take: Math.max(uniqueIds.length * 5, 50),
-    });
+          orderBy: [{ session: { startedAt: 'desc' } }, { session: { createdAt: 'desc' } }],
+          select: {
+            exerciseId: true,
+            session: {
+              select: { finishedAt: true, startedAt: true },
+            },
+            sets: {
+              orderBy: { position: 'desc' },
+              select: {
+                type: true,
+                loadKg: true,
+                reps: true,
+                durationSeconds: true,
+                completedAt: true,
+              },
+            },
+          },
+        });
 
-    for (const row of rows) {
-      if (!row.exerciseId || map.has(row.exerciseId)) continue;
-      const workSetWithLoad =
-        row.sets.find((s) => s.type === 'WORK' && s.loadKg !== null) ??
-        row.sets.find((s) => s.type === 'WORK') ??
-        row.sets[0];
+        if (!row?.exerciseId) return;
 
-      if (!workSetWithLoad) continue;
+        const workSetWithLoad =
+          row.sets.find((s) => (s.type === 'WORK' || s.type === 'DROP') && s.loadKg !== null) ??
+          row.sets.find((s) => s.type === 'WORK' || s.type === 'DROP') ??
+          row.sets[0];
 
-      map.set(row.exerciseId, {
-        loadKg: workSetWithLoad.loadKg !== null ? Number(workSetWithLoad.loadKg) : null,
-        reps: workSetWithLoad.reps,
-        durationSeconds: workSetWithLoad.durationSeconds,
-        recordedAt: (workSetWithLoad.completedAt ?? row.session.finishedAt).toISOString(),
-      });
-    }
+        if (!workSetWithLoad) return;
+
+        map.set(row.exerciseId, {
+          loadKg: workSetWithLoad.loadKg !== null ? Number(workSetWithLoad.loadKg) : null,
+          reps: workSetWithLoad.reps,
+          durationSeconds: workSetWithLoad.durationSeconds,
+          recordedAt: (workSetWithLoad.completedAt ?? row.session.finishedAt).toISOString(),
+        });
+      }),
+    );
 
     return map;
   }
@@ -144,6 +156,7 @@ export class HistoryService {
             reps: true,
             loadKg: true,
             durationSeconds: true,
+            notes: true,
             completedAt: true,
           },
         },
@@ -167,6 +180,7 @@ export class HistoryService {
           reps: s.reps,
           loadKg: s.loadKg !== null ? Number(s.loadKg) : null,
           durationSeconds: s.durationSeconds,
+          notes: s.notes,
           completedAt: s.completedAt ? s.completedAt.toISOString() : null,
         })),
       })),
@@ -185,6 +199,91 @@ export class HistoryService {
       },
       lastLoad: lastLoads.get(exerciseId) ?? null,
       ...paginated,
+    };
+  }
+
+  async getOwnLoadEvolution(userId: string, exerciseId: string, query: LoadEvolutionQueryDto) {
+    return this.getLoadEvolutionForTrainee(userId, exerciseId, query);
+  }
+
+  async getStudentLoadEvolution(
+    trainerId: string,
+    studentId: string,
+    exerciseId: string,
+    query: LoadEvolutionQueryDto,
+  ) {
+    await this.relationshipsService.assertActiveLink(trainerId, studentId);
+    return this.getLoadEvolutionForTrainee(studentId, exerciseId, query);
+  }
+
+  private async getLoadEvolutionForTrainee(
+    traineeId: string,
+    exerciseId: string,
+    query: LoadEvolutionQueryDto,
+  ) {
+    const from = new Date(query.from);
+    const to = new Date(query.to);
+    try {
+      assertLoadEvolutionWindow(from, to, 366);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : 'INVALID_RANGE';
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        code === 'RANGE_TOO_LARGE'
+          ? 'from/to window cannot exceed 366 days.'
+          : 'Invalid from/to range.',
+      );
+    }
+
+    const exercise = await this.prisma.exercise.findUnique({
+      where: { id: exerciseId },
+      select: { id: true },
+    });
+    if (!exercise) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Exercise not found.');
+    }
+
+    const rows = await this.prisma.sessionExercise.findMany({
+      where: {
+        exerciseId,
+        session: {
+          traineeId,
+          startedAt: { gte: from, lte: to },
+        },
+      },
+      select: {
+        sessionId: true,
+        session: { select: { startedAt: true } },
+        sets: {
+          select: {
+            type: true,
+            loadKg: true,
+            reps: true,
+          },
+        },
+      },
+      orderBy: [{ session: { startedAt: 'asc' } }],
+    });
+
+    const bucket = (query.bucket ?? 'session') as LoadEvolutionBucket;
+    const flat = rows.flatMap((row) =>
+      row.sets.map((s) => ({
+        sessionId: row.sessionId,
+        startedAt: row.session.startedAt,
+        type: s.type,
+        loadKg: s.loadKg !== null ? Number(s.loadKg) : null,
+        reps: s.reps,
+      })),
+    );
+
+    return {
+      exerciseId,
+      unit: 'kg' as const,
+      bucket,
+      from: from.toISOString(),
+      to: to.toISOString(),
+      points: aggregateLoadEvolution(flat, bucket),
     };
   }
 }

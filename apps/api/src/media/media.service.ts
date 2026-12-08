@@ -7,6 +7,8 @@ import { AppException } from '../common/errors/app.exception';
 import type { EnvConfig } from '../config/env.schema';
 import { PrismaService } from '../database/prisma.service';
 import type { UploadMediaMetadataDto } from './dto/media.dto';
+import { parseBytesRange } from './media-range.util';
+import { signMediaAccess, verifyMediaAccessSignature } from './media-signed-url.util';
 import { STORAGE_PROVIDER, type StorageProvider } from './storage/storage-provider.interface';
 
 interface DetectedFileType {
@@ -19,6 +21,10 @@ const ALLOWED_CLIENT_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.m
 @Injectable()
 export class MediaService {
   private readonly maxBytes: number;
+  private readonly videoMaxBytes: number;
+  private readonly signedUrlTtlSeconds: number;
+  private readonly signingSecret: string;
+  private readonly publicApiBaseUrl: string | undefined;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -26,6 +32,10 @@ export class MediaService {
     configService: ConfigService<EnvConfig, true>,
   ) {
     this.maxBytes = configService.get('UPLOAD_MAX_BYTES', { infer: true });
+    this.videoMaxBytes = configService.get('VIDEO_UPLOAD_MAX_BYTES', { infer: true });
+    this.signedUrlTtlSeconds = configService.get('MEDIA_SIGNED_URL_TTL_SECONDS', { infer: true });
+    this.signingSecret = configService.get('JWT_ACCESS_SECRET', { infer: true });
+    this.publicApiBaseUrl = configService.get('PUBLIC_API_BASE_URL', { infer: true });
   }
 
   async uploadMedia(
@@ -41,14 +51,6 @@ export class MediaService {
       );
     }
 
-    if (file.buffer.length > this.maxBytes) {
-      throw new AppException(
-        HttpStatus.PAYLOAD_TOO_LARGE,
-        ErrorCode.PAYLOAD_TOO_LARGE,
-        `File exceeds maximum size of ${this.maxBytes} bytes.`,
-      );
-    }
-
     this.validateOriginalFilename(file.originalname);
     const detected = this.detectFileTypeByMagicBytes(file.buffer);
     if (!detected) {
@@ -56,6 +58,15 @@ export class MediaService {
         HttpStatus.BAD_REQUEST,
         ErrorCode.VALIDATION_ERROR,
         'Unsupported or invalid file content. Allowed types: JPEG, PNG, WEBP, MP4.',
+      );
+    }
+
+    const limit = detected.extension === 'mp4' ? this.videoMaxBytes : this.maxBytes;
+    if (file.buffer.length > limit) {
+      throw new AppException(
+        HttpStatus.PAYLOAD_TOO_LARGE,
+        ErrorCode.PAYLOAD_TOO_LARGE,
+        `File exceeds maximum size of ${limit} bytes.`,
       );
     }
 
@@ -95,14 +106,111 @@ export class MediaService {
     }
   }
 
+  async createSignedUrl(mediaId: string, requesterId: string) {
+    const asset = await this.findActiveMediaOrThrow(mediaId);
+    const authorized = await this.canUserReadMedia(asset.id, asset.ownerId, requesterId);
+    if (!authorized) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Media not found.');
+    }
+
+    const expiresAtUnix = Math.floor(Date.now() / 1000) + this.signedUrlTtlSeconds;
+    const signature = signMediaAccess(mediaId, expiresAtUnix, this.signingSecret);
+    const pathWithQuery = `/v1/public/media/${mediaId}?exp=${expiresAtUnix}&sig=${signature}`;
+    const base = this.publicApiBaseUrl?.replace(/\/+$/, '');
+
+    return {
+      path: pathWithQuery,
+      url: base ? `${base}${pathWithQuery}` : pathWithQuery,
+      expiresAt: new Date(expiresAtUnix * 1000).toISOString(),
+    };
+  }
+
   async getAuthorizedMediaStream(
     mediaId: string,
     requesterId: string,
+    rangeHeader?: string,
   ): Promise<{
     stream: StreamableFile;
     mimeType: string;
     byteSize: number;
+    range: { start: number; end: number; length: number } | null;
   }> {
+    const asset = await this.findActiveMediaOrThrow(mediaId);
+    const authorized = await this.canUserReadMedia(asset.id, asset.ownerId, requesterId);
+    if (!authorized) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Media not found.');
+    }
+
+    return this.openMediaStream(asset, rangeHeader);
+  }
+
+  async getSignedMediaStream(
+    mediaId: string,
+    expiresAtUnix: number,
+    signature: string,
+    rangeHeader?: string,
+  ): Promise<{
+    stream: StreamableFile;
+    mimeType: string;
+    byteSize: number;
+    range: { start: number; end: number; length: number } | null;
+  }> {
+    if (!verifyMediaAccessSignature(mediaId, expiresAtUnix, signature, this.signingSecret)) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Media not found.');
+    }
+
+    const asset = await this.findActiveMediaOrThrow(mediaId);
+    return this.openMediaStream(asset, rangeHeader);
+  }
+
+  async listOwnedMedia(ownerId: string) {
+    const items = await this.prisma.mediaAsset.findMany({
+      where: { ownerId, status: 'ACTIVE' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        mimeType: true,
+        byteSize: true,
+        source: true,
+        license: true,
+        attribution: true,
+        durationSeconds: true,
+        width: true,
+        height: true,
+        createdAt: true,
+      },
+    });
+
+    return {
+      items: items.map((item) => ({
+        ...item,
+        createdAt: item.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  async softDeleteOwnedMedia(ownerId: string, mediaId: string) {
+    const asset = await this.prisma.mediaAsset.findFirst({
+      where: { id: mediaId, ownerId },
+      select: { id: true, status: true, storageKey: true },
+    });
+    if (!asset) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Media not found.');
+    }
+    if (asset.status === 'ACTIVE') {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.exerciseMedia.deleteMany({ where: { mediaAssetId: asset.id } });
+        await tx.mediaAsset.update({
+          where: { id: asset.id },
+          data: { status: 'DELETED' },
+        });
+      });
+      await this.storage.delete(asset.storageKey).catch(() => undefined);
+    }
+    return { deleted: true };
+  }
+
+  private async findActiveMediaOrThrow(mediaId: string) {
     const asset = await this.prisma.mediaAsset.findFirst({
       where: {
         id: mediaId,
@@ -121,16 +229,32 @@ export class MediaService {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Media not found.');
     }
 
-    const authorized = await this.canUserReadMedia(asset.id, asset.ownerId, requesterId);
-    if (!authorized) {
-      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Media not found.');
-    }
+    return asset;
+  }
 
-    const readable = await this.storage.readStream(asset.storageKey);
+  private async openMediaStream(
+    asset: {
+      storageKey: string;
+      mimeType: string;
+      byteSize: number;
+    },
+    rangeHeader?: string,
+  ): Promise<{
+    stream: StreamableFile;
+    mimeType: string;
+    byteSize: number;
+    range: { start: number; end: number; length: number } | null;
+  }> {
+    const range = parseBytesRange(rangeHeader, asset.byteSize);
+    const readable = await this.storage.readStream(
+      asset.storageKey,
+      range ? { start: range.start, end: range.end } : undefined,
+    );
     return {
       stream: new StreamableFile(readable),
       mimeType: asset.mimeType,
       byteSize: asset.byteSize,
+      range,
     };
   }
 

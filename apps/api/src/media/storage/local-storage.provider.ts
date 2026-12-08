@@ -37,14 +37,20 @@ export class LocalStorageProvider implements StorageProvider, OnModuleInit {
     }
   }
 
-  async readStream(storageKey: string): Promise<Readable> {
+  async readStream(
+    storageKey: string,
+    options?: { start?: number; end?: number },
+  ): Promise<Readable> {
     const targetPath = this.resolveSafePath(storageKey);
     try {
       await stat(targetPath);
     } catch {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Media file not found.');
     }
-    return createReadStream(targetPath);
+    return createReadStream(targetPath, {
+      start: options?.start,
+      end: options?.end,
+    });
   }
 
   async delete(storageKey: string): Promise<void> {
