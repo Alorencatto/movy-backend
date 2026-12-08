@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+const boolish = z
+  .union([z.boolean(), z.enum(['true', 'false'])])
+  .transform((value) => (typeof value === 'boolean' ? value : value === 'true'));
+
 export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -18,21 +22,48 @@ export const envSchema = z.object({
    * O usuário usado é DEV_USER_ID, o header X-Dev-User-Id ou o usuário dev padrão.
    * Nunca pode ser true com NODE_ENV=production.
    */
-  AUTH_DISABLED: z
-    .union([z.boolean(), z.enum(['true', 'false'])])
-    .default(false)
-    .transform((value) => (typeof value === 'boolean' ? value : value === 'true')),
+  AUTH_DISABLED: boolish.default(false),
   /** UUID opcional de um usuário já existente para usar como identidade dev padrão. */
   DEV_USER_ID: z.string().uuid().optional(),
   JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
   JWT_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(900),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   INVITATION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
+  /** Janela em dias para editar startedAt/finishedAt/feedback de uma sessão. */
+  SESSION_EDIT_WINDOW_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+  /** Duração máxima permitida de uma sessão (horas). */
+  SESSION_MAX_DURATION_HOURS: z.coerce.number().int().min(1).max(24).default(8),
   ARGON2_MEMORY_COST: z.coerce.number().int().min(4096).default(65536),
   ARGON2_TIME_COST: z.coerce.number().int().min(1).default(3),
   ARGON2_PARALLELISM: z.coerce.number().int().min(1).default(1),
   UPLOAD_DIR: z.string().min(1).default('./uploads'),
+  /** Limite geral de upload (imagens e fallback). */
   UPLOAD_MAX_BYTES: z.coerce.number().int().min(1024).default(10485760),
+  /** Limite específico para MP4. Default 100 MiB para uso local. */
+  VIDEO_UPLOAD_MAX_BYTES: z.coerce.number().int().min(1024).default(104857600),
+  /** TTL das URLs assinadas de mídia (segundos). */
+  MEDIA_SIGNED_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(300),
+  /** Base pública opcional para montar URL absoluta (ex.: https://api.movy.app). */
+  PUBLIC_API_BASE_URL: z.string().url().optional(),
+  /** Storage local por padrão; S3 só quando configurado. */
+  STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
+  S3_BUCKET: z.string().min(1).optional(),
+  S3_REGION: z.string().min(1).optional(),
+  S3_ENDPOINT: z.string().url().optional(),
+  S3_ACCESS_KEY_ID: z.string().min(1).optional(),
+  S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
+  S3_FORCE_PATH_STYLE: boolish.default(true),
+  /** Provedor de e-mail transacional. noop = local sem rede. */
+  EMAIL_PROVIDER: z.enum(['resend', 'noop']).default('noop'),
+  RESEND_API_KEY: z.string().min(1).optional(),
+  EMAIL_FROM: z.string().min(3).optional(),
+  /** Push local-first: noop não chama rede. */
+  PUSH_PROVIDER: z.enum(['noop', 'fcm']).default('noop'),
+  FCM_PROJECT_ID: z.string().min(1).optional(),
+  FCM_CLIENT_EMAIL: z.string().email().optional(),
+  FCM_PRIVATE_KEY: z.string().min(1).optional(),
+  /** Worker de outbox (ms). 0 desliga o poller (útil em testes). */
+  OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().min(0).max(600_000).default(5_000),
   THROTTLE_TTL_SECONDS: z.coerce.number().int().min(1).default(60),
   THROTTLE_LIMIT: z.coerce.number().int().min(1).default(120),
   AUTH_THROTTLE_LIMIT: z.coerce.number().int().min(1).default(20),
@@ -52,6 +83,46 @@ export function validateEnv(config: Record<string, unknown>): EnvConfig {
     throw new Error(
       'Invalid environment configuration: AUTH_DISABLED cannot be true when NODE_ENV=production.',
     );
+  }
+
+  if (parsed.data.EMAIL_PROVIDER === 'resend') {
+    if (!parsed.data.RESEND_API_KEY) {
+      throw new Error(
+        'Invalid environment configuration: RESEND_API_KEY is required when EMAIL_PROVIDER=resend.',
+      );
+    }
+    if (!parsed.data.EMAIL_FROM) {
+      throw new Error(
+        'Invalid environment configuration: EMAIL_FROM is required when EMAIL_PROVIDER=resend.',
+      );
+    }
+  }
+
+  if (parsed.data.STORAGE_DRIVER === 's3') {
+    const missing = [
+      !parsed.data.S3_BUCKET ? 'S3_BUCKET' : null,
+      !parsed.data.S3_REGION ? 'S3_REGION' : null,
+      !parsed.data.S3_ACCESS_KEY_ID ? 'S3_ACCESS_KEY_ID' : null,
+      !parsed.data.S3_SECRET_ACCESS_KEY ? 'S3_SECRET_ACCESS_KEY' : null,
+    ].filter(Boolean);
+    if (missing.length > 0) {
+      throw new Error(
+        `Invalid environment configuration: ${missing.join(', ')} required when STORAGE_DRIVER=s3.`,
+      );
+    }
+  }
+
+  if (parsed.data.PUSH_PROVIDER === 'fcm') {
+    const missing = [
+      !parsed.data.FCM_PROJECT_ID ? 'FCM_PROJECT_ID' : null,
+      !parsed.data.FCM_CLIENT_EMAIL ? 'FCM_CLIENT_EMAIL' : null,
+      !parsed.data.FCM_PRIVATE_KEY ? 'FCM_PRIVATE_KEY' : null,
+    ].filter(Boolean);
+    if (missing.length > 0) {
+      throw new Error(
+        `Invalid environment configuration: ${missing.join(', ')} required when PUSH_PROVIDER=fcm.`,
+      );
+    }
   }
 
   return parsed.data;

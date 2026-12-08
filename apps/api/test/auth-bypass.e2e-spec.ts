@@ -39,6 +39,10 @@ describe('Auth bypass (AUTH_DISABLED=true) e2e', () => {
     process.env.NODE_ENV = 'test';
     process.env.AUTH_DISABLED = 'true';
     process.env.UPLOAD_DIR = uploadTestDir;
+    process.env.STORAGE_DRIVER = 'local';
+    process.env.EMAIL_PROVIDER = 'noop';
+    process.env.PUSH_PROVIDER = 'noop';
+    process.env.OUTBOX_POLL_INTERVAL_MS = '0';
     process.env.THROTTLE_LIMIT = '1000';
     delete process.env.DEV_USER_ID;
 

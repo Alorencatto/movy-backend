@@ -5,6 +5,7 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   Res,
@@ -14,7 +15,7 @@ import { UserRole } from '@open-gym/domain';
 import type { Response } from 'express';
 import { type AuthUser, CurrentUser, Roles } from '../common/auth/decorators';
 import { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
-import { SubmitWorkoutSessionDto } from './dto/workout-sessions.dto';
+import { PatchWorkoutSessionDto, SubmitWorkoutSessionDto } from './dto/workout-sessions.dto';
 import { WorkoutSessionsService } from './workout-sessions.service';
 
 @ApiTags('Workout Sessions')
@@ -43,6 +44,7 @@ export class WorkoutSessionsController {
   @ApiResponse({ status: 201, description: 'Session recorded' })
   @ApiResponse({ status: 200, description: 'Idempotent replay returned existing session' })
   @ApiResponse({ status: 403, description: 'Trainer-student link revoked while offline' })
+  @ApiResponse({ status: 404, description: 'Workout unavailable or not found' })
   @ApiResponse({ status: 409, description: 'Idempotency conflict (different payload for same ID)' })
   async submitSession(
     @CurrentUser() user: AuthUser,
@@ -67,6 +69,18 @@ export class WorkoutSessionsController {
     @Param('id', new ParseUUIDPipe()) sessionId: string,
   ) {
     return this.workoutSessionsService.getOwnSessionById(user.id, sessionId);
+  }
+
+  @Patch('me/workout-sessions/:id')
+  @ApiOperation({ summary: 'Edit startedAt, finishedAt, or feedback within the edit window' })
+  @ApiResponse({ status: 200, description: 'Session updated' })
+  @ApiResponse({ status: 409, description: 'Edit window expired' })
+  patchOwnSession(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) sessionId: string,
+    @Body() dto: PatchWorkoutSessionDto,
+  ) {
+    return this.workoutSessionsService.patchOwnSession(user.id, sessionId, dto);
   }
 
   @Get('students/:id/workout-sessions')

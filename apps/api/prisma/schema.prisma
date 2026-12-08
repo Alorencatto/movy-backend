@@ -49,13 +49,52 @@ enum RoutineStatus {
   ARCHIVED
 }
 
+enum RoutineKind {
+  ASSIGNED
+  TEMPLATE
+}
+
 enum PlannedSetType {
   WORK
   WARMUP
+  DROP
 }
 
 enum WorkoutSessionStatus {
   COMPLETED
+}
+
+enum EmailDeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+enum PushPlatform {
+  IOS
+  ANDROID
+  WEB
+}
+
+enum OutboxNotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum HealthMetricType {
+  HEART_RATE
+  ACTIVE_ENERGY
+  STEPS
+  WORKOUT_HEART_RATE
+}
+
+enum HealthMetricSource {
+  APPLE_HEALTH
+  APPLE_WATCH
+  GOOGLE_FIT
+  MANUAL
 }
 
 model User {
@@ -79,6 +118,12 @@ model User {
   workoutSessions     WorkoutSession[]     @relation("TraineeSessions")
   createdShareLinks   ShareLink[]          @relation("ShareLinkCreator")
   refreshSessions     RefreshSession[]
+  devicePushTokens    DevicePushToken[]
+  outboxNotifications OutboxNotification[]
+  chatThreadsTrainer  ChatThread[]         @relation("ChatThreadTrainer")
+  chatThreadsStudent  ChatThread[]         @relation("ChatThreadStudent")
+  chatMessages        ChatMessage[]        @relation("ChatMessageSender")
+  healthMetricSamples HealthMetricSample[]
 
   @@map("users")
 }
@@ -113,14 +158,17 @@ model TrainerStudentLink {
 }
 
 model Invitation {
-  id         String    @id @default(uuid()) @db.Uuid
-  trainerId  String    @map("trainer_id") @db.Uuid
-  tokenHash  String    @unique @map("token_hash") @db.VarChar(64)
-  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
-  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(6)
-  acceptedBy String?   @map("accepted_by") @db.Uuid
-  acceptedAt DateTime? @map("accepted_at") @db.Timestamptz(6)
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  id                  String               @id @default(uuid()) @db.Uuid
+  trainerId           String               @map("trainer_id") @db.Uuid
+  tokenHash           String               @unique @map("token_hash") @db.VarChar(64)
+  expiresAt           DateTime             @map("expires_at") @db.Timestamptz(6)
+  revokedAt           DateTime?            @map("revoked_at") @db.Timestamptz(6)
+  acceptedBy          String?              @map("accepted_by") @db.Uuid
+  acceptedAt          DateTime?            @map("accepted_at") @db.Timestamptz(6)
+  inviteeEmail        String?              @map("invitee_email") @db.VarChar(255)
+  lastEmailSentAt     DateTime?            @map("last_email_sent_at") @db.Timestamptz(6)
+  emailDeliveryStatus EmailDeliveryStatus  @default(SKIPPED) @map("email_delivery_status")
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
 
   trainer      User  @relation("TrainerInvitations", fields: [trainerId], references: [id], onDelete: Cascade)
   acceptedUser User? @relation("AcceptedInvitations", fields: [acceptedBy], references: [id], onDelete: SetNull)
@@ -136,6 +184,7 @@ model Exercise {
   instructions String?        @db.Text
   category     String         @db.VarChar(80)
   exerciseType ExerciseType   @map("exercise_type")
+  videoUrl     String?        @map("video_url") @db.VarChar(2048)
   status       ExerciseStatus @default(ACTIVE)
   createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -173,17 +222,20 @@ model ExerciseMuscle {
 }
 
 model MediaAsset {
-  id          String      @id @default(uuid()) @db.Uuid
-  storageKey  String      @unique @map("storage_key") @db.VarChar(255)
-  mimeType    String      @map("mime_type") @db.VarChar(100)
-  byteSize    Int         @map("byte_size")
-  ownerId     String?     @map("owner_id") @db.Uuid
-  source      String      @default("user_upload") @db.VarChar(120)
-  license     String      @default("proprietary") @db.VarChar(120)
-  attribution String?     @db.VarChar(255)
-  status      MediaStatus @default(ACTIVE)
-  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id              String      @id @default(uuid()) @db.Uuid
+  storageKey      String      @unique @map("storage_key") @db.VarChar(255)
+  mimeType        String      @map("mime_type") @db.VarChar(100)
+  byteSize        Int         @map("byte_size")
+  ownerId         String?     @map("owner_id") @db.Uuid
+  source          String      @default("user_upload") @db.VarChar(120)
+  license         String      @default("proprietary") @db.VarChar(120)
+  attribution     String?     @db.VarChar(255)
+  status          MediaStatus @default(ACTIVE)
+  durationSeconds Int?        @map("duration_seconds")
+  width           Int?
+  height          Int?
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   owner         User?           @relation("MediaOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   exerciseMedia ExerciseMedia[]
@@ -211,6 +263,7 @@ model Routine {
   traineeId String        @map("trainee_id") @db.Uuid
   name      String        @db.VarChar(150)
   status    RoutineStatus @default(DRAFT)
+  kind      RoutineKind   @default(ASSIGNED)
   revision  Int           @default(1)
   createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -223,6 +276,7 @@ model Routine {
 
   @@index([traineeId, status], map: "idx_routines_trainee_status")
   @@index([authorId, traineeId], map: "idx_routines_author_trainee")
+  @@index([authorId, kind], map: "idx_routines_author_kind")
   @@map("routines")
 }
 
@@ -288,13 +342,15 @@ model WorkoutSession {
   status              WorkoutSessionStatus @default(COMPLETED)
   feedback            String?              @db.Text
   requestHash         String               @map("request_hash") @db.VarChar(64)
+  editedAt            DateTime?            @map("edited_at") @db.Timestamptz(6)
   createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  trainee   User              @relation("TraineeSessions", fields: [traineeId], references: [id], onDelete: Cascade)
-  routine   Routine?          @relation(fields: [routineId], references: [id], onDelete: SetNull)
-  workout   Workout?          @relation(fields: [workoutId], references: [id], onDelete: SetNull)
-  exercises SessionExercise[]
+  trainee             User                 @relation("TraineeSessions", fields: [traineeId], references: [id], onDelete: Cascade)
+  routine             Routine?             @relation(fields: [routineId], references: [id], onDelete: SetNull)
+  workout             Workout?             @relation(fields: [workoutId], references: [id], onDelete: SetNull)
+  exercises           SessionExercise[]
+  healthMetricSamples HealthMetricSample[]
 
   @@index([traineeId, startedAt(sort: Desc)], map: "idx_workout_sessions_trainee_started")
   @@map("workout_sessions")
@@ -325,6 +381,7 @@ model SessionSet {
   reps              Int?
   loadKg            Decimal?       @map("load_kg") @db.Decimal(8, 2)
   durationSeconds   Int?           @map("duration_seconds")
+  notes             String?        @db.VarChar(500)
   completedAt       DateTime?      @map("completed_at") @db.Timestamptz(6)
 
   sessionExercise SessionExercise @relation(fields: [sessionExerciseId], references: [id], onDelete: Cascade)
@@ -364,4 +421,92 @@ model RefreshSession {
 
   @@index([userId], map: "idx_refresh_sessions_user")
   @@map("refresh_sessions")
+}
+
+model DevicePushToken {
+  id         String       @id @default(uuid()) @db.Uuid
+  userId     String       @map("user_id") @db.Uuid
+  platform   PushPlatform
+  token      String       @db.VarChar(512)
+  appVersion String?      @map("app_version") @db.VarChar(64)
+  lastSeenAt DateTime     @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  revokedAt  DateTime?    @map("revoked_at") @db.Timestamptz(6)
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, token], map: "uq_device_push_tokens_user_token")
+  @@index([userId, revokedAt], map: "idx_device_push_tokens_user_revoked")
+  @@map("device_push_tokens")
+}
+
+model OutboxNotification {
+  id        String                   @id @default(uuid()) @db.Uuid
+  userId    String                   @map("user_id") @db.Uuid
+  type      String                   @db.VarChar(80)
+  payload   Json
+  status    OutboxNotificationStatus @default(PENDING)
+  createdAt DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  sentAt    DateTime?                @map("sent_at") @db.Timestamptz(6)
+  error     String?                  @db.VarChar(500)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt], map: "idx_outbox_notifications_status_created")
+  @@index([userId, createdAt(sort: Desc)], map: "idx_outbox_notifications_user_created")
+  @@map("outbox_notifications")
+}
+
+model ChatThread {
+  id        String   @id @default(uuid()) @db.Uuid
+  trainerId String   @map("trainer_id") @db.Uuid
+  studentId String   @map("student_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  trainer  User          @relation("ChatThreadTrainer", fields: [trainerId], references: [id], onDelete: Cascade)
+  student  User          @relation("ChatThreadStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  messages ChatMessage[]
+
+  @@unique([trainerId, studentId], map: "uq_chat_threads_pair")
+  @@index([studentId, updatedAt(sort: Desc)], map: "idx_chat_threads_student_updated")
+  @@index([trainerId, updatedAt(sort: Desc)], map: "idx_chat_threads_trainer_updated")
+  @@map("chat_threads")
+}
+
+model ChatMessage {
+  id        String    @id @default(uuid()) @db.Uuid
+  threadId  String    @map("thread_id") @db.Uuid
+  senderId  String    @map("sender_id") @db.Uuid
+  body      String    @db.VarChar(2000)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  readAt    DateTime? @map("read_at") @db.Timestamptz(6)
+
+  thread ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  sender User       @relation("ChatMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt(sort: Desc), id(sort: Desc)], map: "idx_chat_messages_thread_created")
+  @@map("chat_messages")
+}
+
+model HealthMetricSample {
+  id         String             @id @default(uuid()) @db.Uuid
+  traineeId  String             @map("trainee_id") @db.Uuid
+  type       HealthMetricType
+  recordedAt DateTime           @map("recorded_at") @db.Timestamptz(6)
+  value      Float
+  unit       String             @db.VarChar(32)
+  source     HealthMetricSource
+  sessionId  String?            @map("session_id") @db.Uuid
+  rawRef     String?            @map("raw_ref") @db.VarChar(255)
+  createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  trainee User            @relation(fields: [traineeId], references: [id], onDelete: Cascade)
+  session WorkoutSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@unique([traineeId, source, rawRef], map: "uq_health_metrics_trainee_source_raw")
+  @@index([sessionId], map: "idx_health_metrics_session")
+  @@index([traineeId, recordedAt(sort: Desc)], map: "idx_health_metrics_trainee_recorded")
+  @@map("health_metric_samples")
 }

@@ -14,6 +14,7 @@ export type ExerciseType = (typeof ExerciseType)[keyof typeof ExerciseType];
 export const PlannedSetType = {
   WORK: 'WORK',
   WARMUP: 'WARMUP',
+  DROP: 'DROP',
 } as const;
 export type PlannedSetType = (typeof PlannedSetType)[keyof typeof PlannedSetType];
 
@@ -29,6 +30,12 @@ export const RoutineStatus = {
   ARCHIVED: 'ARCHIVED',
 } as const;
 export type RoutineStatus = (typeof RoutineStatus)[keyof typeof RoutineStatus];
+
+export const RoutineKind = {
+  ASSIGNED: 'ASSIGNED',
+  TEMPLATE: 'TEMPLATE',
+} as const;
+export type RoutineKind = (typeof RoutineKind)[keyof typeof RoutineKind];
 
 export const ErrorCode = {
   VALIDATION_ERROR: 'VALIDATION_ERROR',
@@ -48,6 +55,7 @@ export const ErrorCode = {
   LINK_REVOKED: 'LINK_REVOKED',
   ROUTINE_REVISION_CONFLICT: 'ROUTINE_REVISION_CONFLICT',
   IDEMPOTENCY_CONFLICT: 'IDEMPOTENCY_CONFLICT',
+  WORKOUT_UNAVAILABLE: 'WORKOUT_UNAVAILABLE',
   PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
   RATE_LIMIT_EXCEEDED: 'RATE_LIMIT_EXCEEDED',
   INTERNAL_ERROR: 'INTERNAL_ERROR',

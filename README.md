@@ -62,6 +62,17 @@ O `.env.example` vem com `AUTH_DISABLED=true`. Nesse modo:
 
 Para reativar a autenticação, defina `AUTH_DISABLED=false` e reinicie a API. As rotas `/v1/auth/*` continuam funcionando nos dois modos.
 
+## Dependências externas (opcionais)
+
+O padrão local não exige serviços externos:
+
+| Variável | Default | Quando configurar |
+|---|---|---|
+| `STORAGE_DRIVER` | `local` | `s3` + credenciais S3/MinIO |
+| `EMAIL_PROVIDER` | `noop` | `resend` + `RESEND_API_KEY` / `EMAIL_FROM` |
+| `PUSH_PROVIDER` | `noop` | `fcm` + credenciais FCM |
+| `OUTBOX_POLL_INTERVAL_MS` | `5000` | `0` desliga o worker de push (útil em testes) |
+
 ## Scripts úteis
 
 - `pnpm build` — compila pacotes e API

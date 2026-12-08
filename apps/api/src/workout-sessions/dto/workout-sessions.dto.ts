@@ -63,6 +63,12 @@ export class SubmitSessionSetDto {
   @IsOptional()
   @IsDateString()
   completedAt?: string | null;
+
+  @ApiPropertyOptional({ example: 'Drop set até a falha', nullable: true, maxLength: 500 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  notes?: string | null;
 }
 
 export class SubmitSessionExerciseDto {
@@ -134,4 +140,22 @@ export class SubmitWorkoutSessionDto {
   @ValidateNested({ each: true })
   @Type(() => SubmitSessionExerciseDto)
   exercises!: SubmitSessionExerciseDto[];
+}
+
+export class PatchWorkoutSessionDto {
+  @ApiPropertyOptional({ format: 'date-time' })
+  @IsOptional()
+  @IsDateString()
+  startedAt?: string;
+
+  @ApiPropertyOptional({ format: 'date-time' })
+  @IsOptional()
+  @IsDateString()
+  finishedAt?: string;
+
+  @ApiPropertyOptional({ example: 'Ajuste de horário', nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  feedback?: string | null;
 }

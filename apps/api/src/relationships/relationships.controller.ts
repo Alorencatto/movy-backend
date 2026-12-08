@@ -15,7 +15,11 @@ import { Throttle } from '@nestjs/throttler';
 import { UserRole } from '@open-gym/domain';
 import { type AuthUser, CurrentUser, Roles } from '../common/auth/decorators';
 import { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
-import { AcceptInvitationDto, CreateInvitationDto } from './dto/relationships.dto';
+import {
+  AcceptInvitationDto,
+  CreateInvitationDto,
+  ResendInvitationDto,
+} from './dto/relationships.dto';
 import { RelationshipsService } from './relationships.service';
 
 @ApiTags('Relationships')
@@ -23,6 +27,13 @@ import { RelationshipsService } from './relationships.service';
 @Controller()
 export class RelationshipsController {
   constructor(private readonly relationshipsService: RelationshipsService) {}
+
+  @Get('me/trainers')
+  @ApiOperation({ summary: 'List active trainers linked to the authenticated student' })
+  @ApiResponse({ status: 200, description: 'Active trainer links for the current user' })
+  listMyTrainers(@CurrentUser() user: AuthUser) {
+    return this.relationshipsService.listMyTrainers(user.id);
+  }
 
   @Get('students')
   @Roles(UserRole.PERSONAL)
@@ -49,6 +60,23 @@ export class RelationshipsController {
   @ApiResponse({ status: 409, description: 'Invitation expired, revoked, already used, or already linked' })
   acceptInvitation(@CurrentUser() user: AuthUser, @Body() dto: AcceptInvitationDto) {
     return this.relationshipsService.acceptInvitation(user.id, dto);
+  }
+
+  @Post('invitations/:id/resend')
+  @Roles(UserRole.PERSONAL)
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({
+    summary: 'Rotate invitation token and resend e-mail (failure does not remove invitation)',
+  })
+  @ApiResponse({ status: 200, description: 'Invitation resent with a new token' })
+  @ApiResponse({ status: 409, description: 'Invitation expired, revoked, or already used' })
+  resendInvitation(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: ResendInvitationDto,
+  ) {
+    return this.relationshipsService.resendInvitation(user.id, id, dto);
   }
 
   @Delete('invitations/:id')

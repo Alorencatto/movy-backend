@@ -1,14 +1,21 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ErrorCode } from '@open-gym/domain';
-import { UserRole } from '@prisma/client';
-import { generateOpaqueToken, sha256Hex } from '../common/crypto/crypto.util';
+import { EmailDeliveryStatus, UserRole } from '@prisma/client';
+import { generateOpaqueToken, normalizeEmail, sha256Hex } from '../common/crypto/crypto.util';
 import { AppException } from '../common/errors/app.exception';
 import { buildPaginatedResponse, decodeCursor } from '../common/pagination/cursor';
 import type { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
 import type { EnvConfig } from '../config/env.schema';
 import { PrismaService } from '../database/prisma.service';
-import type { AcceptInvitationDto, CreateInvitationDto } from './dto/relationships.dto';
+import { EMAIL_PROVIDER, type EmailProvider } from '../email/email.types';
+import type {
+  AcceptInvitationDto,
+  CreateInvitationDto,
+  ResendInvitationDto,
+} from './dto/relationships.dto';
+import { buildInvitationEmailContent } from './invitation-email.util';
+import { daysSinceUtc } from './last-workout.util';
 
 interface LinkCursor {
   acceptedAt: string;
@@ -22,6 +29,7 @@ export class RelationshipsService {
   constructor(
     private readonly prisma: PrismaService,
     configService: ConfigService<EnvConfig, true>,
+    @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
   ) {
     this.defaultInvitationTtlHours = configService.get('INVITATION_TTL_HOURS', { infer: true });
   }
@@ -80,13 +88,22 @@ export class RelationshipsService {
       },
     });
 
+    const lastWorkoutByStudent = await this.getLastWorkoutAtByTraineeIds(
+      links.map((l) => l.student.id),
+    );
+
     const paginated = buildPaginatedResponse(
-      links.map((l) => ({
-        linkId: l.id,
-        studentId: l.student.id,
-        name: l.student.name,
-        acceptedAt: l.acceptedAt.toISOString(),
-      })),
+      links.map((l) => {
+        const lastWorkoutAt = lastWorkoutByStudent.get(l.student.id) ?? null;
+        return {
+          linkId: l.id,
+          studentId: l.student.id,
+          name: l.student.name,
+          acceptedAt: l.acceptedAt.toISOString(),
+          lastWorkoutAt: lastWorkoutAt?.toISOString() ?? null,
+          daysSinceLastWorkout: lastWorkoutAt ? daysSinceUtc(lastWorkoutAt, now) : null,
+        };
+      }),
       limit,
       (last) => ({ acceptedAt: last.acceptedAt, id: last.linkId }),
     );
@@ -103,16 +120,15 @@ export class RelationshipsService {
         id: true,
         expiresAt: true,
         createdAt: true,
+        inviteeEmail: true,
+        lastEmailSentAt: true,
+        emailDeliveryStatus: true,
       },
     });
 
     return {
       ...paginated,
-      pendingInvitations: pendingInvitations.map((inv) => ({
-        id: inv.id,
-        expiresAt: inv.expiresAt.toISOString(),
-        createdAt: inv.createdAt.toISOString(),
-      })),
+      pendingInvitations: pendingInvitations.map((inv) => this.serializePendingInvitation(inv)),
     };
   }
 
@@ -121,25 +137,146 @@ export class RelationshipsService {
     const expiresAt = new Date(Date.now() + ttlHours * 60 * 60 * 1000);
     const token = generateOpaqueToken(32);
     const tokenHash = sha256Hex(token);
+    const inviteeEmail = dto.email ? normalizeEmail(dto.email) : null;
 
     const invitation = await this.prisma.invitation.create({
       data: {
         trainerId,
         tokenHash,
         expiresAt,
+        inviteeEmail,
+        emailDeliveryStatus: inviteeEmail ? EmailDeliveryStatus.PENDING : EmailDeliveryStatus.SKIPPED,
       },
       select: {
         id: true,
         expiresAt: true,
         createdAt: true,
+        inviteeEmail: true,
+        lastEmailSentAt: true,
+        emailDeliveryStatus: true,
       },
     });
+
+    let emailDeliveryStatus = invitation.emailDeliveryStatus;
+    let lastEmailSentAt = invitation.lastEmailSentAt;
+
+    if (inviteeEmail) {
+      const delivery = await this.deliverInvitationEmail(trainerId, inviteeEmail, token, expiresAt);
+      emailDeliveryStatus = delivery.status;
+      lastEmailSentAt = delivery.sentAt;
+      await this.prisma.invitation.update({
+        where: { id: invitation.id },
+        data: {
+          emailDeliveryStatus,
+          lastEmailSentAt,
+        },
+      });
+    }
 
     return {
       id: invitation.id,
       token,
       expiresAt: invitation.expiresAt.toISOString(),
       createdAt: invitation.createdAt.toISOString(),
+      inviteeEmail,
+      emailDeliveryStatus,
+      lastEmailSentAt: lastEmailSentAt ? lastEmailSentAt.toISOString() : null,
+    };
+  }
+
+  async resendInvitation(trainerId: string, invitationId: string, dto: ResendInvitationDto) {
+    const invitation = await this.prisma.invitation.findFirst({
+      where: {
+        id: invitationId,
+        trainerId,
+      },
+      select: {
+        id: true,
+        expiresAt: true,
+        revokedAt: true,
+        acceptedAt: true,
+        inviteeEmail: true,
+        createdAt: true,
+      },
+    });
+
+    if (!invitation) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Invitation not found.');
+    }
+
+    if (invitation.acceptedAt !== null) {
+      throw new AppException(
+        HttpStatus.CONFLICT,
+        ErrorCode.INVITATION_ALREADY_USED,
+        'Accepted invitation cannot be resent.',
+      );
+    }
+
+    if (invitation.revokedAt !== null) {
+      throw new AppException(
+        HttpStatus.CONFLICT,
+        ErrorCode.INVITATION_REVOKED,
+        'Revoked invitation cannot be resent.',
+      );
+    }
+
+    if (invitation.expiresAt <= new Date()) {
+      throw new AppException(
+        HttpStatus.CONFLICT,
+        ErrorCode.INVITATION_EXPIRED,
+        'Expired invitation cannot be resent.',
+      );
+    }
+
+    const inviteeEmail = dto.email
+      ? normalizeEmail(dto.email)
+      : invitation.inviteeEmail
+        ? normalizeEmail(invitation.inviteeEmail)
+        : null;
+
+    if (!inviteeEmail) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        'email is required to resend an invitation without inviteeEmail.',
+      );
+    }
+
+    const token = generateOpaqueToken(32);
+    const tokenHash = sha256Hex(token);
+    const delivery = await this.deliverInvitationEmail(
+      trainerId,
+      inviteeEmail,
+      token,
+      invitation.expiresAt,
+    );
+
+    const updated = await this.prisma.invitation.update({
+      where: { id: invitation.id },
+      data: {
+        tokenHash,
+        inviteeEmail,
+        emailDeliveryStatus: delivery.status,
+        lastEmailSentAt: delivery.sentAt,
+      },
+      select: {
+        id: true,
+        expiresAt: true,
+        createdAt: true,
+        inviteeEmail: true,
+        lastEmailSentAt: true,
+        emailDeliveryStatus: true,
+      },
+    });
+
+    return {
+      id: updated.id,
+      token,
+      expiresAt: updated.expiresAt.toISOString(),
+      createdAt: updated.createdAt.toISOString(),
+      inviteeEmail: updated.inviteeEmail,
+      emailDeliveryStatus: updated.emailDeliveryStatus,
+      lastEmailSentAt: updated.lastEmailSentAt ? updated.lastEmailSentAt.toISOString() : null,
     };
   }
 
@@ -274,6 +411,12 @@ export class RelationshipsService {
           studentId: true,
           status: true,
           acceptedAt: true,
+          trainer: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
         },
       });
     });
@@ -284,6 +427,39 @@ export class RelationshipsService {
       studentId: link.studentId,
       status: link.status,
       acceptedAt: link.acceptedAt.toISOString(),
+      trainer: {
+        id: link.trainer.id,
+        name: link.trainer.name,
+      },
+    };
+  }
+
+  async listMyTrainers(studentId: string) {
+    const links = await this.prisma.trainerStudentLink.findMany({
+      where: {
+        studentId,
+        status: 'ACTIVE',
+      },
+      orderBy: [{ acceptedAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        acceptedAt: true,
+        trainer: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+      },
+    });
+
+    return {
+      items: links.map((link) => ({
+        linkId: link.id,
+        trainerId: link.trainer.id,
+        name: link.trainer.name,
+        acceptedAt: link.acceptedAt.toISOString(),
+      })),
     };
   }
 
@@ -345,12 +521,41 @@ export class RelationshipsService {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Student not found.');
     }
 
+    const lastWorkoutByStudent = await this.getLastWorkoutAtByTraineeIds([link.student.id]);
+    const lastWorkoutAt = lastWorkoutByStudent.get(link.student.id) ?? null;
+
     return {
       id: link.student.id,
       name: link.student.name,
       linkId: link.id,
       linkedAt: link.acceptedAt.toISOString(),
+      lastWorkoutAt: lastWorkoutAt?.toISOString() ?? null,
+      daysSinceLastWorkout: lastWorkoutAt ? daysSinceUtc(lastWorkoutAt) : null,
     };
+  }
+
+  private async getLastWorkoutAtByTraineeIds(
+    traineeIds: string[],
+  ): Promise<Map<string, Date>> {
+    const uniqueIds = Array.from(new Set(traineeIds));
+    const map = new Map<string, Date>();
+    if (uniqueIds.length === 0) {
+      return map;
+    }
+
+    const rows = await this.prisma.workoutSession.groupBy({
+      by: ['traineeId'],
+      where: { traineeId: { in: uniqueIds } },
+      _max: { finishedAt: true },
+    });
+
+    for (const row of rows) {
+      if (row._max.finishedAt) {
+        map.set(row.traineeId, row._max.finishedAt);
+      }
+    }
+
+    return map;
   }
 
   async endLink(actorId: string, targetUserId: string) {
@@ -379,5 +584,54 @@ export class RelationshipsService {
     });
 
     return { ended: true, endedAt: now.toISOString() };
+  }
+
+  private serializePendingInvitation(inv: {
+    id: string;
+    expiresAt: Date;
+    createdAt: Date;
+    inviteeEmail: string | null;
+    lastEmailSentAt: Date | null;
+    emailDeliveryStatus: EmailDeliveryStatus;
+  }) {
+    return {
+      id: inv.id,
+      expiresAt: inv.expiresAt.toISOString(),
+      createdAt: inv.createdAt.toISOString(),
+      inviteeEmail: inv.inviteeEmail,
+      emailDeliveryStatus: inv.emailDeliveryStatus,
+      lastEmailSentAt: inv.lastEmailSentAt ? inv.lastEmailSentAt.toISOString() : null,
+    };
+  }
+
+  private async deliverInvitationEmail(
+    trainerId: string,
+    inviteeEmail: string,
+    token: string,
+    expiresAt: Date,
+  ): Promise<{ status: EmailDeliveryStatus; sentAt: Date }> {
+    const trainer = await this.prisma.user.findUnique({
+      where: { id: trainerId },
+      select: { name: true },
+    });
+    const trainerName = trainer?.name?.trim() || 'Seu personal';
+    const content = buildInvitationEmailContent({
+      trainerName,
+      token,
+      expiresAt,
+    });
+    const sentAt = new Date();
+
+    try {
+      await this.emailProvider.send({
+        to: inviteeEmail,
+        subject: content.subject,
+        text: content.text,
+        html: content.html,
+      });
+      return { status: EmailDeliveryStatus.SENT, sentAt };
+    } catch {
+      return { status: EmailDeliveryStatus.FAILED, sentAt };
+    }
   }
 }

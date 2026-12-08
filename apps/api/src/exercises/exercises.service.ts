@@ -23,6 +23,7 @@ const EXERCISE_SELECT = {
   instructions: true,
   category: true,
   exerciseType: true,
+  videoUrl: true,
   status: true,
   createdAt: true,
   updatedAt: true,
@@ -59,6 +60,19 @@ const EXERCISE_SELECT = {
 @Injectable()
 export class ExercisesService {
   constructor(private readonly prisma: PrismaService) {}
+
+  async listMuscles() {
+    const muscles = await this.prisma.muscle.findMany({
+      orderBy: { name: 'asc' },
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+      },
+    });
+
+    return { items: muscles };
+  }
 
   async listExercises(userId: string, query: ListExercisesQueryDto) {
     const limit = query.limit ?? 20;
@@ -136,6 +150,7 @@ export class ExercisesService {
         instructions: dto.instructions?.trim() || null,
         category: dto.category.trim().toLowerCase(),
         exerciseType: dto.exerciseType,
+        videoUrl: dto.videoUrl?.trim() || null,
         ...(dto.muscles && dto.muscles.length > 0
           ? {
               muscles: {
@@ -228,6 +243,9 @@ export class ExercisesService {
             : {}),
           ...(dto.category !== undefined ? { category: dto.category.trim().toLowerCase() } : {}),
           ...(dto.exerciseType !== undefined ? { exerciseType: dto.exerciseType } : {}),
+          ...(dto.videoUrl !== undefined
+            ? { videoUrl: dto.videoUrl === null ? null : dto.videoUrl.trim() }
+            : {}),
         },
         select: EXERCISE_SELECT,
       });
@@ -312,6 +330,7 @@ export class ExercisesService {
       instructions: row.instructions,
       category: row.category,
       exerciseType: row.exerciseType,
+      videoUrl: row.videoUrl,
       status: row.status,
       muscles: row.muscles.map((m) => ({
         id: m.muscle.id,

@@ -43,4 +43,57 @@ describe('env.schema', () => {
       }),
     ).toThrow(/Invalid environment configuration/);
   });
+
+  it('defaults local-first providers and media limits', () => {
+    const env = validateEnv({
+      DATABASE_URL: 'postgresql://opengym:opengym@localhost:5433/opengym',
+      JWT_ACCESS_SECRET: 'a-very-secure-secret-with-at-least-32-chars',
+    });
+
+    expect(env.EMAIL_PROVIDER).toBe('noop');
+    expect(env.PUSH_PROVIDER).toBe('noop');
+    expect(env.STORAGE_DRIVER).toBe('local');
+    expect(env.MEDIA_SIGNED_URL_TTL_SECONDS).toBe(300);
+    expect(env.VIDEO_UPLOAD_MAX_BYTES).toBe(104857600);
+    expect(env.SESSION_EDIT_WINDOW_DAYS).toBe(7);
+    expect(env.SESSION_MAX_DURATION_HOURS).toBe(8);
+  });
+
+  it('requires S3 credentials only when STORAGE_DRIVER=s3', () => {
+    const base = {
+      DATABASE_URL: 'postgresql://opengym:opengym@localhost:5433/opengym',
+      JWT_ACCESS_SECRET: 'a-very-secure-secret-with-at-least-32-chars',
+      STORAGE_DRIVER: 's3',
+    };
+    expect(() => validateEnv(base)).toThrow(/S3_BUCKET/);
+    expect(
+      validateEnv({
+        ...base,
+        S3_BUCKET: 'movy',
+        S3_REGION: 'us-east-1',
+        S3_ACCESS_KEY_ID: 'key',
+        S3_SECRET_ACCESS_KEY: 'secret',
+      }).STORAGE_DRIVER,
+    ).toBe('s3');
+  });
+
+  it('requires RESEND_API_KEY and EMAIL_FROM when EMAIL_PROVIDER=resend', () => {
+    const base = {
+      DATABASE_URL: 'postgresql://opengym:opengym@localhost:5433/opengym',
+      JWT_ACCESS_SECRET: 'a-very-secure-secret-with-at-least-32-chars',
+      EMAIL_PROVIDER: 'resend',
+    };
+
+    expect(() => validateEnv(base)).toThrow(/RESEND_API_KEY is required/);
+    expect(() => validateEnv({ ...base, RESEND_API_KEY: 're_test' })).toThrow(
+      /EMAIL_FROM is required/,
+    );
+    expect(
+      validateEnv({
+        ...base,
+        RESEND_API_KEY: 're_test',
+        EMAIL_FROM: 'Movy <noreply@example.com>',
+      }).EMAIL_PROVIDER,
+    ).toBe('resend');
+  });
 });
