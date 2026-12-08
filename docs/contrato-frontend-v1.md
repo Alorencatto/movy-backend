@@ -721,13 +721,19 @@ interface PublicRoutine {
 | DELETE | `/media/{id}` | Bearer | dono | Soft-delete de mídia |
 | POST | `/me/device-tokens` | Bearer | qualquer | Registra token push |
 | DELETE | `/me/device-tokens/{id}` | Bearer | dono | Revoga token push |
-| GET | `/me/chat/threads` | Bearer | qualquer | Lista threads |
+| GET | `/me/chat/threads` | Bearer | qualquer | Lista threads (com `unreadCount`) |
 | POST | `/students/{id}/chat/thread` | Bearer | PERSONAL | Abre thread do aluno |
+| POST | `/me/trainers/{id}/chat/thread` | Bearer | TRAINEE | Aluno abre thread com personal |
 | GET | `/chat/threads/{id}/messages` | Bearer | participante | Mensagens |
 | POST | `/chat/threads/{id}/messages` | Bearer | participante | Envia mensagem |
+| POST | `/chat/threads/{id}/read` | Bearer | participante | Marca mensagens do outro como lidas |
 | POST | `/me/health-metrics/batch` | Bearer | qualquer | Ingestão de métricas |
+| GET | `/me/health-metrics` | Bearer | qualquer | Métricas por janela (`from`/`to`) |
+| GET | `/students/{id}/health-metrics` | Bearer | PERSONAL | Métricas do aluno por janela |
 | GET | `/me/workout-sessions/{id}/health-metrics` | Bearer | dono | Métricas da sessão |
+| GET | `/me/workout-sessions/{id}/health-metrics/summary` | Bearer | dono | Resumo agregado da sessão |
 | GET | `/students/{id}/workout-sessions/{sessionId}/health-metrics` | Bearer | PERSONAL | Métricas do aluno |
+| GET | `/students/{id}/workout-sessions/{sessionId}/health-metrics/summary` | Bearer | PERSONAL | Resumo do aluno |
 | POST | `/routines/{id}/share-links` | Bearer | autor | Cria link público |
 | DELETE | `/routines/{id}/share-links/{linkId}` | Bearer | autor | Revoga link público |
 | GET | `/public/routines/{token}` | público | — | Lê rotina compartilhada |

@@ -71,3 +71,23 @@ export class BatchHealthMetricsDto {
   @Type(() => HealthMetricSampleDto)
   samples!: HealthMetricSampleDto[];
 }
+
+export class HealthMetricsQueryDto {
+  @ApiProperty({ format: 'date-time', example: '2026-01-01T00:00:00.000Z' })
+  @IsDateString()
+  from!: string;
+
+  @ApiProperty({ format: 'date-time', example: '2026-12-01T23:59:59.000Z' })
+  @IsDateString()
+  to!: string;
+
+  @ApiPropertyOptional({ enum: HealthMetricType })
+  @IsOptional()
+  @IsEnum(HealthMetricType)
+  type?: HealthMetricType;
+
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  sessionId?: string;
+}

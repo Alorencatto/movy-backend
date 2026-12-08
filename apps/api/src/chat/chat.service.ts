@@ -46,6 +46,16 @@ export class ChatService {
             createdAt: true,
           },
         },
+        _count: {
+          select: {
+            messages: {
+              where: {
+                senderId: { not: userId },
+                readAt: null,
+              },
+            },
+          },
+        },
       },
     });
 
@@ -58,6 +68,7 @@ export class ChatService {
         student: thread.student,
         createdAt: thread.createdAt.toISOString(),
         updatedAt: thread.updatedAt.toISOString(),
+        unreadCount: thread._count.messages,
         lastMessage: thread.messages[0]
           ? {
               id: thread.messages[0].id,
@@ -72,34 +83,12 @@ export class ChatService {
 
   async openOrGetStudentThread(trainerId: string, studentId: string) {
     await this.relationshipsService.assertActiveLink(trainerId, studentId);
-    const thread = await this.prisma.chatThread.upsert({
-      where: {
-        trainerId_studentId: {
-          trainerId,
-          studentId,
-        },
-      },
-      create: {
-        trainerId,
-        studentId,
-      },
-      update: {},
-      select: {
-        id: true,
-        trainerId: true,
-        studentId: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
+    return this.openOrGetThread(trainerId, studentId);
+  }
 
-    return {
-      id: thread.id,
-      trainerId: thread.trainerId,
-      studentId: thread.studentId,
-      createdAt: thread.createdAt.toISOString(),
-      updatedAt: thread.updatedAt.toISOString(),
-    };
+  async openOrGetTrainerThread(studentId: string, trainerId: string) {
+    await this.relationshipsService.assertActiveLink(trainerId, studentId);
+    return this.openOrGetThread(trainerId, studentId);
   }
 
   async listMessages(userId: string, threadId: string, query: CursorPaginationQueryDto) {
@@ -208,6 +197,56 @@ export class ChatService {
       body: message.body,
       createdAt: message.createdAt.toISOString(),
       readAt: message.readAt ? message.readAt.toISOString() : null,
+    };
+  }
+
+  async markThreadRead(userId: string, threadId: string) {
+    await this.requireThreadParticipant(userId, threadId);
+    const now = new Date();
+    const result = await this.prisma.chatMessage.updateMany({
+      where: {
+        threadId,
+        senderId: { not: userId },
+        readAt: null,
+      },
+      data: { readAt: now },
+    });
+
+    return {
+      threadId,
+      marked: result.count,
+      readAt: now.toISOString(),
+    };
+  }
+
+  private async openOrGetThread(trainerId: string, studentId: string) {
+    const thread = await this.prisma.chatThread.upsert({
+      where: {
+        trainerId_studentId: {
+          trainerId,
+          studentId,
+        },
+      },
+      create: {
+        trainerId,
+        studentId,
+      },
+      update: {},
+      select: {
+        id: true,
+        trainerId: true,
+        studentId: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    return {
+      id: thread.id,
+      trainerId: thread.trainerId,
+      studentId: thread.studentId,
+      createdAt: thread.createdAt.toISOString(),
+      updatedAt: thread.updatedAt.toISOString(),
     };
   }
 

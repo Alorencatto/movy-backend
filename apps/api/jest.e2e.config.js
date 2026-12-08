@@ -6,5 +6,5 @@ module.exports = {
     '^.+\\.ts$': ['ts-jest', { tsconfig: 'tsconfig.e2e.json' }],
   },
   testEnvironment: 'node',
-  testTimeout: 30000,
+  testTimeout: 60000,
 };

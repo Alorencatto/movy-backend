@@ -811,8 +811,11 @@ export interface ChatThreadSummary {
   id: UUID;
   trainerId: UUID;
   studentId: UUID;
+  trainer?: { id: UUID; name: string };
+  student?: { id: UUID; name: string };
   createdAt: ISODateString;
   updatedAt: ISODateString;
+  unreadCount: number;
   lastMessage: {
     id: UUID;
     body: string;
@@ -828,6 +831,12 @@ export interface ChatMessageView {
   body: string;
   createdAt: ISODateString;
   readAt: ISODateString | null;
+}
+
+export interface MarkChatThreadReadResponse {
+  threadId: UUID;
+  marked: number;
+  readAt: ISODateString;
 }
 
 export interface HealthMetricSampleRequest {
@@ -849,4 +858,37 @@ export interface BatchHealthMetricsResponse {
   created: number;
   reused: number;
   total: number;
+}
+
+export interface HealthMetricSampleView {
+  id: UUID;
+  type: HealthMetricType;
+  recordedAt: ISODateString;
+  value: number;
+  unit: string;
+  source: HealthMetricSource;
+  sessionId: UUID | null;
+  rawRef: string | null;
+  createdAt: ISODateString;
+}
+
+export interface HealthMetricsWindowResponse {
+  from: ISODateString;
+  to: ISODateString;
+  items: HealthMetricSampleView[];
+}
+
+export interface HealthMetricTypeSummary {
+  type: HealthMetricType | string;
+  unit: string;
+  count: number;
+  min: number;
+  max: number;
+  avg: number;
+  sum: number;
+}
+
+export interface HealthMetricsSessionSummaryResponse {
+  sessionId: UUID;
+  byType: HealthMetricTypeSummary[];
 }
