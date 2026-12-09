@@ -1,9 +1,10 @@
-# Revisão de Funcionalidades — Backend Open Gym (MVP)
+# Revisão de Funcionalidades — Backend Movy (MVP)
 
-**Data:** 2026-12-07  
+**Data:** 2026-12-08 (atualizado: prescrição de corrida)  
 **Escopo:** API NestJS + Prisma em `apps/api`, contratos compartilhados em `packages/domain` e cliente em `packages/api-client`  
 **Tipo:** revisão estática de código + execução de build, lint, testes unitários e testes e2e  
-**Documento de contrato para o frontend:** [`docs/contrato-frontend-v1.md`](./contrato-frontend-v1.md)
+**Documento de contrato para o frontend:** [`docs/contrato-frontend-v1.md`](./contrato-frontend-v1.md)  
+**ADR correlata:** [`docs/decisions/0002-running-workout-segments.md`](./decisions/0002-running-workout-segments.md)
 
 ---
 
@@ -13,9 +14,10 @@ O backend entrega um MVP funcional e bem estruturado para o fluxo principal:
 
 - personal trainer com alunos vinculados por convite;
 - aluno solo com rotinas próprias;
-- biblioteca de exercícios global/privada com mídia;
+- biblioteca de exercícios global/privada com mídia (inclui `DISTANCE`: Corrida/Trote no seed);
 - rotinas versionadas com lock otimista;
-- execução offline com envio idempotente;
+- **prescrição de treinos de corrida** (`modality: RUNNING` + segmentos com pace/distância/intervalos);
+- execução offline com envio idempotente (força; corrida ainda sem registro de execução/Strava);
 - histórico por exercício e “última carga”;
 - compartilhamento público somente leitura.
 
@@ -46,8 +48,8 @@ Os testes e2e foram executados em um banco temporário (`opengym_e2e_review`) cr
 | Relationships | 6 | ⚠️ Parcial | Fluxo principal pronto; faltam dados do personal para o aluno |
 | Exercises | 3 | ⚠️ Parcial | Sem detalhe, sem listagem de músculos/categorias, sem arquivamento |
 | Media | 2 | ⚠️ Parcial | Upload/leitura funcionam; entrega para `<img>` e vídeo precisa de decisão |
-| Routines | 7 | ⚠️ Parcial | CRUD principal pronto; sem arquivar/excluir/clonar; DRAFT exposta ao aluno |
-| Workout Sessions | 6 | ✅ Pronto (MVP) | Offline + idempotência funcionam; faltam filtros e sessão em andamento |
+| Routines | 7+ | ✅ Pronto (MVP+) | CRUD, copy/templates, upsert; **STRENGTH + RUNNING** (segmentos); sem arquivar/excluir |
+| Workout Sessions | 6 | ✅ Pronto (MVP) | Offline + idempotência (força); listagens/offline leem corrida; **sem submit de splits/pace** |
 | History | 1 | ⚠️ Parcial | Histórico por exercício pronto; sem filtros e agregações |
 | Sharing | 3 | ⚠️ Parcial | Criação/revogação/leitura pública prontas; sem listagem de links |
 | Cross-cutting | — | ✅ Pronto (MVP) | Erros, paginação, CORS, request id, rate limit, validação |
@@ -161,54 +163,49 @@ Os testes e2e foram executados em um banco temporário (`opengym_e2e_review`) cr
 **Funciona:**
 
 - Criação de rotina própria (`/me/routines`) e para aluno vinculado (`/students/:id/routines`).
-- Rotina nasce `DRAFT` com `revision: 1`.
-- Leitura por autor ou aluno com vínculo ativo.
-- Substituição atômica completa com `baseRevision` e lock otimista.
-- Conflito concorrente retorna 409 com `currentRevision`.
-- Preservação de `workout.id` por ID explícito ou posição.
-- Ativação pelo autor.
-- Snapshots de sessão preservam histórico mesmo após edição.
-- Validação de posições duplicadas e visibilidade de exercícios.
-- Teste e2e cobre concorrência e atualização de revisão.
+- Rotina nasce `DRAFT` com `revision: 1`; aluno (não autor) só lê `ACTIVE`.
+- Substituição com **upsert** (`baseRevision`, preservação de IDs de workout/exercise/set/segment).
+- Copy / templates / apply (`RoutineKind.TEMPLATE`).
+- Ativação pelo autor; snapshots de sessão preservam histórico.
+- **Modalidade de treino:**
+  - `STRENGTH` (default): `exercises` + `plannedSets`.
+  - `RUNNING`: `runType` + `segments` (warmup/work/recovery/cooldown + `REPEAT_GROUP` com filhos).
+- Alvos de corrida: distância (m), duração (s), faixa de pace (seg/km), notes.
+- Share público e offline-package incluem `modality` / `runType` / `segments`.
+- Seed: exercícios globais `Corrida` e `Trote` (`ExerciseType.DISTANCE`).
+- E2E cobre concorrência, upsert, templates e create/upsert/copy de corrida intervalada.
 
 **Lacunas e riscos:**
 
-- **Rotinas `DRAFT` são visíveis ao aluno vinculado** em `GET /me/routines` e `GET /routines/:id`. O aluno não consegue executá-las (`/me/workouts` só ACTIVE), mas consegue ler o plano inacabado.
-- **Substituição apaga e recria todos os workouts.** Sessões antigas têm `workoutId` setado para `NULL` pelo `ON DELETE SET NULL` e **não são religadas** ao workout recriado. A preservação de ID por ID/posição mantém o identificador do workout para pacotes/novas sessões, mas não restaura o vínculo histórico.
-- **Não há arquivar, desarquivar, excluir, clonar ou renomear sem substituir o grafo inteiro.**
-- `RoutineStatus.ARCHIVED` existe no banco, mas nunca é produzido.
+- **Não há arquivar, desarquivar ou excluir** (`ARCHIVED` inalcançável pela API).
 - **Ativar rotina vazia é permitido.**
 - `GET /me/routines` de um personal não lista as rotinas que ele criou para alunos; é preciso consultar aluno por aluno.
 - Sem filtros por status, nome ou aluno.
-- Sem validação de coerência entre `exerciseType` e campos alvo (REPS/TIME/BODYWEIGHT).
+- Sem validação de coerência entre `exerciseType` e campos alvo (REPS/TIME/BODYWEIGHT/DISTANCE).
 - `activate` não incrementa revisão; aceitável, mas o frontend deve saber.
+- **Execução de corrida** (splits, pace realizado, Strava) ainda não existe — só prescrição.
 
 ### 3.7 Workout Sessions / execução offline
 
 **Funciona:**
 
-- Lista de treinos disponíveis apenas de rotinas `ACTIVE`.
-- Pacote offline com plano completo, revisão, mídia (IDs) e última carga.
-- Envio idempotente com UUID gerado no cliente.
+- Lista de treinos disponíveis apenas de rotinas `ACTIVE` (inclui `modality`, `runType`, `exerciseCount`, `segmentCount`).
+- Pacote offline com plano completo (força **ou** segmentos de corrida), revisão, mídia (IDs) e última carga.
+- Envio idempotente de sessões de **força** com UUID gerado no cliente.
 - Hash canônico do payload; replay idêntico retorna 200; conflito retorna 409.
-- Corrida de envio simultâneo tratada por PK + fallback P2002.
-- Snapshot de nome de treino/exercício e revisão.
+- Snapshot de nome de treino/exercício e revisão; PATCH de sessão dentro da janela configurável.
 - `planUpdateAvailable`/`currentRoutineRevision` avisam mudança de plano.
 - `403 LINK_REVOKED` recuperável após fim de vínculo.
-- Sessões são imutáveis.
 - Testes e2e cobrem replay, conflito, concorrência, cross-user e isolamento.
 
 **Lacunas e riscos:**
 
-- **Se o workout foi removido por edição da rotina, o envio retorna 404 `NOT_FOUND`**, não um código recuperável. O app precisa distinguir “treino removido” de “sem permissão” por conta própria.
+- **Não há submit/execução de treino RUNNING** (sem `SessionSegment`, pace/distância realizados ou sync Strava).
+- **Se o workout foi removido por edição da rotina, o envio retorna 404 `WORKOUT_UNAVAILABLE`/`NOT_FOUND`** — o app deve preservar dados locais.
 - **Não há sessão em andamento no servidor**; todo progresso é local até o envio.
-- **Não há editar/excluir sessão.**
 - **`plannedSetId` só é validado por existência global**, não por pertencer ao workout/exercício da sessão.
-- **O backend não valida se o exercício enviado pertence ao workout**; valida apenas visibilidade. Para MVP pode ser aceitável, mas permite “sessão avulsa” travestida de treino.
 - **A listagem retorna detalhe completo** de todas as sessões (exercícios + séries); com limite 100 o payload pesa.
 - Sem filtros por data, treino, rotina ou período.
-- `completedAt` omitido vira `finishedAt`; o hash trata omitido como `null`, então mudar a representação entre tentativas gera 409.
-- Sem exportação de sessão local em caso de `LINK_REVOKED`/404.
 
 ### 3.8 History
 

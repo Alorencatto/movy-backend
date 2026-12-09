@@ -1,6 +1,65 @@
 {
   "openapi": "3.0.0",
   "paths": {
+    "/v1/me/device-tokens": {
+      "post": {
+        "operationId": "NotificationsController_upsertDeviceToken",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertDeviceTokenDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Device token upserted"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Register or refresh a device push token",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/v1/me/device-tokens/{id}": {
+      "delete": {
+        "operationId": "NotificationsController_revokeDeviceToken",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Device token revoked"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revoke a device push token",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
     "/v1/health": {
       "get": {
         "operationId": "HealthController_liveness",
@@ -166,6 +225,57 @@
         "tags": [
           "Users"
         ]
+      },
+      "delete": {
+        "operationId": "UsersController_deleteMe",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteAccountDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Account disabled and anonymized"
+          },
+          "400": {
+            "description": "confirmEmail mismatch"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Soft-delete authenticated account after email confirmation",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
+    "/v1/me/trainers": {
+      "get": {
+        "operationId": "RelationshipsController_listMyTrainers",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Active trainer links for the current user"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List active trainers linked to the authenticated student",
+        "tags": [
+          "Relationships"
+        ]
       }
     },
     "/v1/students": {
@@ -267,6 +377,48 @@
           }
         ],
         "summary": "Accept invitation token and create active trainer-student link",
+        "tags": [
+          "Relationships"
+        ]
+      }
+    },
+    "/v1/invitations/{id}/resend": {
+      "post": {
+        "operationId": "RelationshipsController_resendInvitation",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendInvitationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Invitation resent with a new token"
+          },
+          "409": {
+            "description": "Invitation expired, revoked, or already used"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Rotate invitation token and resend e-mail (failure does not remove invitation)",
         "tags": [
           "Relationships"
         ]
@@ -413,7 +565,8 @@
               "enum": [
                 "REPS",
                 "TIME",
-                "BODYWEIGHT"
+                "BODYWEIGHT",
+                "DISTANCE"
               ]
             }
           },
@@ -530,6 +683,26 @@
         ]
       }
     },
+    "/v1/muscles": {
+      "get": {
+        "operationId": "MusclesController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Muscle catalog for exercise forms"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List all muscles ordered by name",
+        "tags": [
+          "Exercises"
+        ]
+      }
+    },
     "/v1/media": {
       "post": {
         "operationId": "MediaController_upload",
@@ -584,7 +757,54 @@
         ]
       }
     },
+    "/v1/me/media": {
+      "get": {
+        "operationId": "MediaController_listOwned",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Owned media list"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List active media owned by the authenticated user",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
     "/v1/media/{id}": {
+      "delete": {
+        "operationId": "MediaController_deleteOwned",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Media deleted"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Soft-delete owned media and detach from exercises",
+        "tags": [
+          "Media"
+        ]
+      },
       "get": {
         "operationId": "MediaController_getMedia",
         "parameters": [
@@ -601,6 +821,9 @@
           "200": {
             "description": "Media stream"
           },
+          "206": {
+            "description": "Partial media stream"
+          },
           "404": {
             "description": "Media not found or inaccessible"
           }
@@ -610,7 +833,87 @@
             "bearer": []
           }
         ],
-        "summary": "Stream authorized media asset",
+        "summary": "Stream authorized media asset with Bearer token (supports Range)",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
+    "/v1/media/{id}/signed-url": {
+      "post": {
+        "operationId": "MediaController_createSignedUrl",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Signed URL created"
+          },
+          "404": {
+            "description": "Media not found or inaccessible"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create a short-lived signed URL for media suitable for img/video src",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
+    "/v1/public/media/{id}": {
+      "get": {
+        "operationId": "MediaController_getPublicSignedMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exp",
+            "required": true,
+            "in": "query",
+            "description": "Unix expiry timestamp (seconds) from the signed URL",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "sig",
+            "required": true,
+            "in": "query",
+            "description": "HMAC signature for media access",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Media stream"
+          },
+          "206": {
+            "description": "Partial media stream"
+          },
+          "404": {
+            "description": "Invalid, expired, or unknown media signature"
+          }
+        },
+        "summary": "Stream media via short-lived signed URL (supports Range)",
         "tags": [
           "Media"
         ]
@@ -651,7 +954,7 @@
             "bearer": []
           }
         ],
-        "summary": "List routines owned by or assigned to the authenticated user",
+        "summary": "List ASSIGNED routines owned by or assigned to the authenticated user",
         "tags": [
           "Routines"
         ]
@@ -679,7 +982,87 @@
             "bearer": []
           }
         ],
-        "summary": "Create a self-authored routine",
+        "summary": "Create a self-authored ASSIGNED routine",
+        "tags": [
+          "Routines"
+        ]
+      }
+    },
+    "/v1/me/routine-templates": {
+      "get": {
+        "operationId": "RoutinesController_listTemplates",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque pagination cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List TEMPLATE routines owned by the authenticated personal",
+        "tags": [
+          "Routines"
+        ]
+      }
+    },
+    "/v1/routine-templates/{id}/apply": {
+      "post": {
+        "operationId": "RoutinesController_applyTemplate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyRoutineTemplateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Assigned draft created from template"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Apply a TEMPLATE routine to an actively linked student as DRAFT",
         "tags": [
           "Routines"
         ]
@@ -834,7 +1217,46 @@
             "bearer": []
           }
         ],
-        "summary": "Atomically replace routine plan using baseRevision optimistic lock",
+        "summary": "Upsert routine plan using baseRevision optimistic lock",
+        "tags": [
+          "Routines"
+        ]
+      }
+    },
+    "/v1/routines/{id}/copy": {
+      "post": {
+        "operationId": "RoutinesController_copyRoutine",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopyRoutineDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Routine copied"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Copy a routine (duplicate, copy to student, or save as TEMPLATE)",
         "tags": [
           "Routines"
         ]
@@ -863,7 +1285,7 @@
             "bearer": []
           }
         ],
-        "summary": "Activate routine for its trainee",
+        "summary": "Activate ASSIGNED routine for its trainee",
         "tags": [
           "Routines"
         ]
@@ -963,6 +1385,9 @@
           "403": {
             "description": "Trainer-student link revoked while offline"
           },
+          "404": {
+            "description": "Workout unavailable or not found"
+          },
           "409": {
             "description": "Idempotency conflict (different payload for same ID)"
           }
@@ -1041,6 +1466,46 @@
           }
         ],
         "summary": "Get details of a specific recorded session",
+        "tags": [
+          "Workout Sessions"
+        ]
+      },
+      "patch": {
+        "operationId": "WorkoutSessionsController_patchOwnSession",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchWorkoutSessionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session updated"
+          },
+          "409": {
+            "description": "Edit window expired"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Edit startedAt, finishedAt, or feedback within the edit window",
         "tags": [
           "Workout Sessions"
         ]
@@ -1139,6 +1604,143 @@
           }
         ],
         "summary": "Get personal execution history and last load for an exercise",
+        "tags": [
+          "History"
+        ]
+      }
+    },
+    "/v1/me/exercises/{id}/load-evolution": {
+      "get": {
+        "operationId": "HistoryController_getOwnLoadEvolution",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "date-time",
+              "example": "2026-01-01T00:00:00.000Z",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "date-time",
+              "example": "2026-12-01T23:59:59.000Z",
+              "type": "string"
+            }
+          },
+          {
+            "name": "bucket",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": "session",
+              "type": "string",
+              "enum": [
+                "session",
+                "day",
+                "week"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Load evolution points"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get load evolution time series for an exercise",
+        "tags": [
+          "History"
+        ]
+      }
+    },
+    "/v1/students/{studentId}/exercises/{id}/load-evolution": {
+      "get": {
+        "operationId": "HistoryController_getStudentLoadEvolution",
+        "parameters": [
+          {
+            "name": "studentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "date-time",
+              "example": "2026-01-01T00:00:00.000Z",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "date-time",
+              "example": "2026-12-01T23:59:59.000Z",
+              "type": "string"
+            }
+          },
+          {
+            "name": "bucket",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": "session",
+              "type": "string",
+              "enum": [
+                "session",
+                "day",
+                "week"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Load evolution points"
+          },
+          "404": {
+            "description": "Student link or exercise not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get load evolution for a linked student exercise",
         "tags": [
           "History"
         ]
@@ -1246,11 +1848,502 @@
           "Sharing"
         ]
       }
+    },
+    "/v1/me/chat/threads": {
+      "get": {
+        "operationId": "ChatController_listThreads",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Chat threads"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List chat threads for the authenticated user",
+        "tags": [
+          "Chat"
+        ]
+      }
+    },
+    "/v1/students/{id}/chat/thread": {
+      "post": {
+        "operationId": "ChatController_openStudentThread",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Chat thread ready"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Open or get chat thread for an active student link",
+        "tags": [
+          "Chat"
+        ]
+      }
+    },
+    "/v1/me/trainers/{id}/chat/thread": {
+      "post": {
+        "operationId": "ChatController_openTrainerThread",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Chat thread ready"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Open or get chat thread with an active trainer",
+        "tags": [
+          "Chat"
+        ]
+      }
+    },
+    "/v1/chat/threads/{id}/messages": {
+      "get": {
+        "operationId": "ChatController_listMessages",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque pagination cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated messages"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List messages in a chat thread",
+        "tags": [
+          "Chat"
+        ]
+      },
+      "post": {
+        "operationId": "ChatController_sendMessage",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendChatMessageDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Message created"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Send a chat message",
+        "tags": [
+          "Chat"
+        ]
+      }
+    },
+    "/v1/chat/threads/{id}/read": {
+      "post": {
+        "operationId": "ChatController_markRead",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Messages marked as read"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Mark unread messages from the other participant as read",
+        "tags": [
+          "Chat"
+        ]
+      }
+    },
+    "/v1/me/health-metrics/batch": {
+      "post": {
+        "operationId": "HealthMetricsController_ingestBatch",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchHealthMetricsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Batch accepted"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ingest health metric samples from the mobile app",
+        "tags": [
+          "Health Metrics"
+        ]
+      }
+    },
+    "/v1/me/health-metrics": {
+      "get": {
+        "operationId": "HealthMetricsController_listOwn",
+        "parameters": [
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "date-time",
+              "example": "2026-01-01T00:00:00.000Z",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "date-time",
+              "example": "2026-12-01T23:59:59.000Z",
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "HEART_RATE",
+                "ACTIVE_ENERGY",
+                "STEPS",
+                "WORKOUT_HEART_RATE"
+              ]
+            }
+          },
+          {
+            "name": "sessionId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Health metrics for window"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List own health metrics in a time window",
+        "tags": [
+          "Health Metrics"
+        ]
+      }
+    },
+    "/v1/students/{id}/health-metrics": {
+      "get": {
+        "operationId": "HealthMetricsController_listStudent",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "date-time",
+              "example": "2026-01-01T00:00:00.000Z",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "format": "date-time",
+              "example": "2026-12-01T23:59:59.000Z",
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "HEART_RATE",
+                "ACTIVE_ENERGY",
+                "STEPS",
+                "WORKOUT_HEART_RATE"
+              ]
+            }
+          },
+          {
+            "name": "sessionId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Student health metrics for window"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List health metrics for a linked student in a time window",
+        "tags": [
+          "Health Metrics"
+        ]
+      }
+    },
+    "/v1/me/workout-sessions/{id}/health-metrics": {
+      "get": {
+        "operationId": "HealthMetricsController_listOwnSession",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Health metrics for session"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List health metrics linked to own workout session",
+        "tags": [
+          "Health Metrics"
+        ]
+      }
+    },
+    "/v1/me/workout-sessions/{id}/health-metrics/summary": {
+      "get": {
+        "operationId": "HealthMetricsController_summarizeOwnSession",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Aggregated metrics for session"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Summarize health metrics for own workout session",
+        "tags": [
+          "Health Metrics"
+        ]
+      }
+    },
+    "/v1/students/{id}/workout-sessions/{sessionId}/health-metrics": {
+      "get": {
+        "operationId": "HealthMetricsController_listStudentSession",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sessionId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Health metrics for session"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List health metrics for a linked student session",
+        "tags": [
+          "Health Metrics"
+        ]
+      }
+    },
+    "/v1/students/{id}/workout-sessions/{sessionId}/health-metrics/summary": {
+      "get": {
+        "operationId": "HealthMetricsController_summarizeStudentSession",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sessionId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Aggregated metrics for session"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Summarize health metrics for a linked student session",
+        "tags": [
+          "Health Metrics"
+        ]
+      }
     }
   },
   "info": {
-    "title": "Open Gym API",
-    "description": "Backend MVP for Open Gym (Personal Trainers, Linked Students & Solo Trainees). When AUTH_DISABLED=true (development only), protected routes do not require a Bearer token; use the X-Dev-User-Id header to impersonate an existing user.",
+    "title": "Movy API",
+    "description": "Backend MVP for Movy (Personal Trainers, Linked Students & Solo Trainees). When AUTH_DISABLED=true (development only), protected routes do not require a Bearer token; use the X-Dev-User-Id header to impersonate an existing user.",
     "version": "1.0.0",
     "contact": {}
   },
@@ -1265,6 +2358,31 @@
       }
     },
     "schemas": {
+      "UpsertDeviceTokenDto": {
+        "type": "object",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "IOS",
+              "ANDROID",
+              "WEB"
+            ]
+          },
+          "token": {
+            "type": "string",
+            "example": "fcm-or-apns-token"
+          },
+          "appVersion": {
+            "type": "string",
+            "example": "1.0.0"
+          }
+        },
+        "required": [
+          "platform",
+          "token"
+        ]
+      },
       "RegisterDto": {
         "type": "object",
         "properties": {
@@ -1345,6 +2463,19 @@
           }
         }
       },
+      "DeleteAccountDto": {
+        "type": "object",
+        "properties": {
+          "confirmEmail": {
+            "type": "string",
+            "description": "Must match the authenticated user email (case-insensitive)",
+            "example": "aluno@example.com"
+          }
+        },
+        "required": [
+          "confirmEmail"
+        ]
+      },
       "CreateInvitationDto": {
         "type": "object",
         "properties": {
@@ -1353,6 +2484,11 @@
             "description": "Invitation validity duration in hours (1 to 720)",
             "minimum": 1,
             "maximum": 720
+          },
+          "email": {
+            "type": "string",
+            "description": "Optional invitee e-mail. Delivery failure does not block invitation creation.",
+            "example": "aluno@example.com"
           }
         }
       },
@@ -1367,6 +2503,16 @@
         "required": [
           "token"
         ]
+      },
+      "ResendInvitationDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Required when the invitation has no inviteeEmail yet",
+            "example": "aluno@example.com"
+          }
+        }
       },
       "ExerciseMuscleInputDto": {
         "type": "object",
@@ -1412,7 +2558,8 @@
             "enum": [
               "REPS",
               "TIME",
-              "BODYWEIGHT"
+              "BODYWEIGHT",
+              "DISTANCE"
             ],
             "example": "REPS"
           },
@@ -1421,6 +2568,11 @@
             "items": {
               "$ref": "#/components/schemas/ExerciseMuscleInputDto"
             }
+          },
+          "videoUrl": {
+            "type": "string",
+            "example": "https://youtube.com/watch?v=abc",
+            "description": "External https video URL (no upload)"
           },
           "mediaIds": {
             "description": "Ordered list of authorized media asset IDs",
@@ -1457,8 +2609,15 @@
             "enum": [
               "REPS",
               "TIME",
-              "BODYWEIGHT"
+              "BODYWEIGHT",
+              "DISTANCE"
             ]
+          },
+          "videoUrl": {
+            "type": "object",
+            "example": "https://youtube.com/watch?v=abc",
+            "nullable": true,
+            "description": "External https video URL; null clears the field"
           },
           "muscles": {
             "type": "array",
@@ -1477,6 +2636,11 @@
       "PlannedSetInputDto": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Existing planned set ID to preserve across revisions"
+          },
           "position": {
             "type": "number",
             "example": 1,
@@ -1486,7 +2650,8 @@
             "type": "string",
             "enum": [
               "WORK",
-              "WARMUP"
+              "WARMUP",
+              "DROP"
             ],
             "default": "WORK"
           },
@@ -1514,6 +2679,11 @@
       "WorkoutExerciseInputDto": {
         "type": "object",
         "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Existing workout-exercise ID to preserve across revisions"
+          },
           "exerciseId": {
             "type": "string",
             "format": "uuid"
@@ -1545,6 +2715,75 @@
           "plannedSets"
         ]
       },
+      "WorkoutSegmentInputDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Existing segment ID to preserve across revisions"
+          },
+          "position": {
+            "type": "number",
+            "example": 1,
+            "minimum": 1
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "WARMUP",
+              "WORK",
+              "RECOVERY",
+              "COOLDOWN",
+              "REPEAT_GROUP"
+            ],
+            "example": "WORK"
+          },
+          "repeatCount": {
+            "type": "object",
+            "example": 5,
+            "minimum": 2,
+            "description": "Required when role is REPEAT_GROUP"
+          },
+          "targetDistanceMeters": {
+            "type": "object",
+            "example": 1000,
+            "minimum": 1
+          },
+          "targetDurationSeconds": {
+            "type": "object",
+            "example": 600,
+            "minimum": 1
+          },
+          "targetPaceSecPerKmMin": {
+            "type": "object",
+            "example": 230,
+            "minimum": 60,
+            "description": "Pace lower bound in sec/km"
+          },
+          "targetPaceSecPerKmMax": {
+            "type": "object",
+            "example": 240,
+            "minimum": 60,
+            "description": "Pace upper bound in sec/km"
+          },
+          "notes": {
+            "type": "object",
+            "example": "RPE 6"
+          },
+          "children": {
+            "description": "Children only allowed when role is REPEAT_GROUP",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkoutSegmentInputDto"
+            }
+          }
+        },
+        "required": [
+          "position",
+          "role"
+        ]
+      },
       "WorkoutInputDto": {
         "type": "object",
         "properties": {
@@ -1564,17 +2803,63 @@
             "example": 1,
             "minimum": 1
           },
+          "modality": {
+            "type": "string",
+            "enum": [
+              "STRENGTH",
+              "RUNNING"
+            ],
+            "default": "STRENGTH",
+            "description": "STRENGTH uses exercises; RUNNING uses segments"
+          },
+          "runType": {
+            "type": "string",
+            "enum": [
+              "EASY",
+              "TEMPO",
+              "INTERVAL",
+              "LONG",
+              "RECOVERY",
+              "CUSTOM"
+            ],
+            "description": "Required when modality is RUNNING; must be null/omitted for STRENGTH"
+          },
+          "scheduledDate": {
+            "type": "object",
+            "example": "2026-12-15",
+            "description": "Specific calendar date for execution (YYYY-MM-DD)."
+          },
+          "scheduledWeekday": {
+            "type": "string",
+            "enum": [
+              "MONDAY",
+              "TUESDAY",
+              "WEDNESDAY",
+              "THURSDAY",
+              "FRIDAY",
+              "SATURDAY",
+              "SUNDAY"
+            ],
+            "description": "Recurring weekday for execution. Cannot be combined with scheduledDate."
+          },
           "exercises": {
+            "description": "Required (possibly empty) for STRENGTH; must be empty for RUNNING",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WorkoutExerciseInputDto"
+            }
+          },
+          "segments": {
+            "description": "Required (non-empty) for RUNNING; must be empty for STRENGTH",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkoutSegmentInputDto"
             }
           }
         },
         "required": [
           "name",
-          "position",
-          "exercises"
+          "position"
         ]
       },
       "CreateRoutineDto": {
@@ -1595,6 +2880,24 @@
         },
         "required": [
           "name"
+        ]
+      },
+      "ApplyRoutineTemplateDto": {
+        "type": "object",
+        "properties": {
+          "traineeId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Actively linked student that will receive the draft"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 150
+          }
+        },
+        "required": [
+          "traineeId"
         ]
       },
       "ReplaceRoutineDto": {
@@ -1625,6 +2928,26 @@
           "workouts"
         ]
       },
+      "CopyRoutineDto": {
+        "type": "object",
+        "properties": {
+          "targetTraineeId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Student to receive the copied ASSIGNED routine (requires active link)"
+          },
+          "asTemplate": {
+            "type": "boolean",
+            "description": "When true, creates a TEMPLATE owned by the author",
+            "default": false
+          },
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 150
+          }
+        }
+      },
       "SubmitSessionSetDto": {
         "type": "object",
         "properties": {
@@ -1646,7 +2969,8 @@
             "type": "string",
             "enum": [
               "WORK",
-              "WARMUP"
+              "WARMUP",
+              "DROP"
             ],
             "default": "WORK"
           },
@@ -1672,6 +2996,12 @@
             "type": "object",
             "format": "date-time",
             "nullable": true
+          },
+          "notes": {
+            "type": "object",
+            "example": "Drop set até a falha",
+            "nullable": true,
+            "maxLength": 500
           }
         },
         "required": [
@@ -1768,6 +3098,24 @@
           "exercises"
         ]
       },
+      "PatchWorkoutSessionDto": {
+        "type": "object",
+        "properties": {
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "feedback": {
+            "type": "object",
+            "example": "Ajuste de horário",
+            "nullable": true
+          }
+        }
+      },
       "CreateShareLinkDto": {
         "type": "object",
         "properties": {
@@ -1778,6 +3126,90 @@
             "maximum": 8760
           }
         }
+      },
+      "SendChatMessageDto": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string",
+            "example": "Como foi o treino de hoje?",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "body"
+        ]
+      },
+      "HealthMetricSampleDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Client-generated UUID for idempotency"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "HEART_RATE",
+              "ACTIVE_ENERGY",
+              "STEPS",
+              "WORKOUT_HEART_RATE"
+            ]
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "value": {
+            "type": "number",
+            "example": 142
+          },
+          "unit": {
+            "type": "string",
+            "example": "bpm"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "APPLE_HEALTH",
+              "APPLE_WATCH",
+              "GOOGLE_FIT",
+              "MANUAL"
+            ]
+          },
+          "sessionId": {
+            "type": "object",
+            "format": "uuid"
+          },
+          "rawRef": {
+            "type": "object",
+            "description": "Stable source reference (HealthKit UUID, etc.)",
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "recordedAt",
+          "value",
+          "unit",
+          "source"
+        ]
+      },
+      "BatchHealthMetricsDto": {
+        "type": "object",
+        "properties": {
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HealthMetricSampleDto"
+            }
+          }
+        },
+        "required": [
+          "samples"
+        ]
       }
     }
   }

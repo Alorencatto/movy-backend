@@ -1,9 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { PlannedSetType } from '@prisma/client';
+import {
+  PlannedSetType,
+  RunWorkoutType,
+  WorkoutModality,
+  WorkoutSegmentRole,
+  WorkoutWeekday,
+} from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
+  IsDateString,
   IsEnum,
   IsInt,
   IsNumber,
@@ -97,6 +104,77 @@ export class WorkoutExerciseInputDto {
   plannedSets!: PlannedSetInputDto[];
 }
 
+export class WorkoutSegmentInputDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Existing segment ID to preserve across revisions',
+  })
+  @IsOptional()
+  @IsUUID()
+  id?: string;
+
+  @ApiProperty({ example: 1, minimum: 1 })
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  position!: number;
+
+  @ApiProperty({ enum: WorkoutSegmentRole, example: WorkoutSegmentRole.WORK })
+  @IsEnum(WorkoutSegmentRole)
+  role!: WorkoutSegmentRole;
+
+  @ApiPropertyOptional({ example: 5, minimum: 2, description: 'Required when role is REPEAT_GROUP' })
+  @IsOptional()
+  @IsInt()
+  @Min(2)
+  @Max(100)
+  repeatCount?: number | null;
+
+  @ApiPropertyOptional({ example: 1000, minimum: 1 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(200_000)
+  targetDistanceMeters?: number | null;
+
+  @ApiPropertyOptional({ example: 600, minimum: 1 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(86400)
+  targetDurationSeconds?: number | null;
+
+  @ApiPropertyOptional({ example: 230, minimum: 60, description: 'Pace lower bound in sec/km' })
+  @IsOptional()
+  @IsInt()
+  @Min(60)
+  @Max(3600)
+  targetPaceSecPerKmMin?: number | null;
+
+  @ApiPropertyOptional({ example: 240, minimum: 60, description: 'Pace upper bound in sec/km' })
+  @IsOptional()
+  @IsInt()
+  @Min(60)
+  @Max(3600)
+  targetPaceSecPerKmMax?: number | null;
+
+  @ApiPropertyOptional({ example: 'RPE 6' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  notes?: string | null;
+
+  @ApiPropertyOptional({
+    type: [WorkoutSegmentInputDto],
+    description: 'Children only allowed when role is REPEAT_GROUP',
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => WorkoutSegmentInputDto)
+  children?: WorkoutSegmentInputDto[];
+}
+
 export class WorkoutInputDto {
   @ApiPropertyOptional({ format: 'uuid', description: 'Existing workout ID to preserve across revisions' })
   @IsOptional()
@@ -115,11 +193,58 @@ export class WorkoutInputDto {
   @Max(100)
   position!: number;
 
-  @ApiProperty({ type: [WorkoutExerciseInputDto] })
+  @ApiPropertyOptional({
+    enum: WorkoutModality,
+    default: WorkoutModality.STRENGTH,
+    description: 'STRENGTH uses exercises; RUNNING uses segments',
+  })
+  @IsOptional()
+  @IsEnum(WorkoutModality)
+  modality?: WorkoutModality;
+
+  @ApiPropertyOptional({
+    enum: RunWorkoutType,
+    description: 'Required when modality is RUNNING; must be null/omitted for STRENGTH',
+  })
+  @IsOptional()
+  @IsEnum(RunWorkoutType)
+  runType?: RunWorkoutType | null;
+
+  @ApiPropertyOptional({
+    example: '2026-12-15',
+    description: 'Specific calendar date for execution (YYYY-MM-DD).',
+  })
+  @IsOptional()
+  @IsDateString()
+  scheduledDate?: string | null;
+
+  @ApiPropertyOptional({
+    enum: WorkoutWeekday,
+    description: 'Recurring weekday for execution. Cannot be combined with scheduledDate.',
+  })
+  @IsOptional()
+  @IsEnum(WorkoutWeekday)
+  scheduledWeekday?: WorkoutWeekday | null;
+
+  @ApiPropertyOptional({
+    type: [WorkoutExerciseInputDto],
+    description: 'Required (possibly empty) for STRENGTH; must be empty for RUNNING',
+  })
+  @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => WorkoutExerciseInputDto)
-  exercises!: WorkoutExerciseInputDto[];
+  exercises?: WorkoutExerciseInputDto[];
+
+  @ApiPropertyOptional({
+    type: [WorkoutSegmentInputDto],
+    description: 'Required (non-empty) for RUNNING; must be empty for STRENGTH',
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => WorkoutSegmentInputDto)
+  segments?: WorkoutSegmentInputDto[];
 }
 
 export class CreateRoutineDto {

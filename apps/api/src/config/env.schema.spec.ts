@@ -24,15 +24,18 @@ describe('env.schema', () => {
     expect(validateEnv({ ...base, AUTH_DISABLED: true }).AUTH_DISABLED).toBe(true);
   });
 
-  it('refuses AUTH_DISABLED=true in production', () => {
-    expect(() =>
+  it('accepts AUTH_DISABLED=true in production with case-insensitive values', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(
       validateEnv({
         NODE_ENV: 'production',
-        AUTH_DISABLED: 'true',
+        AUTH_DISABLED: 'TRUE',
         DATABASE_URL: 'postgresql://opengym:opengym@localhost:5433/opengym',
         JWT_ACCESS_SECRET: 'a-very-secure-secret-with-at-least-32-chars',
-      }),
-    ).toThrow(/AUTH_DISABLED cannot be true/);
+      }).AUTH_DISABLED,
+    ).toBe(true);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('rejects missing DATABASE_URL or short JWT_ACCESS_SECRET', () => {
@@ -75,6 +78,21 @@ describe('env.schema', () => {
         S3_SECRET_ACCESS_KEY: 'secret',
       }).STORAGE_DRIVER,
     ).toBe('s3');
+  });
+
+  it('requires Blob credentials when STORAGE_DRIVER=blob', () => {
+    const base = {
+      DATABASE_URL: 'postgresql://opengym:opengym@localhost:5433/opengym',
+      JWT_ACCESS_SECRET: 'a-very-secure-secret-with-at-least-32-chars',
+      STORAGE_DRIVER: 'blob',
+    };
+    expect(() => validateEnv(base)).toThrow(/BLOB_READ_WRITE_TOKEN or BLOB_STORE_ID/);
+    expect(
+      validateEnv({
+        ...base,
+        BLOB_READ_WRITE_TOKEN: 'vercel_blob_rw_test',
+      }).STORAGE_DRIVER,
+    ).toBe('blob');
   });
 
   it('requires RESEND_API_KEY and EMAIL_FROM when EMAIL_PROVIDER=resend', () => {

@@ -8,8 +8,45 @@ export const ExerciseType = {
   REPS: 'REPS',
   TIME: 'TIME',
   BODYWEIGHT: 'BODYWEIGHT',
+  DISTANCE: 'DISTANCE',
 } as const;
 export type ExerciseType = (typeof ExerciseType)[keyof typeof ExerciseType];
+
+export const WorkoutModality = {
+  STRENGTH: 'STRENGTH',
+  RUNNING: 'RUNNING',
+} as const;
+export type WorkoutModality = (typeof WorkoutModality)[keyof typeof WorkoutModality];
+
+export const RunWorkoutType = {
+  EASY: 'EASY',
+  TEMPO: 'TEMPO',
+  INTERVAL: 'INTERVAL',
+  LONG: 'LONG',
+  RECOVERY: 'RECOVERY',
+  CUSTOM: 'CUSTOM',
+} as const;
+export type RunWorkoutType = (typeof RunWorkoutType)[keyof typeof RunWorkoutType];
+
+export const WorkoutSegmentRole = {
+  WARMUP: 'WARMUP',
+  WORK: 'WORK',
+  RECOVERY: 'RECOVERY',
+  COOLDOWN: 'COOLDOWN',
+  REPEAT_GROUP: 'REPEAT_GROUP',
+} as const;
+export type WorkoutSegmentRole = (typeof WorkoutSegmentRole)[keyof typeof WorkoutSegmentRole];
+
+export const WorkoutWeekday = {
+  MONDAY: 'MONDAY',
+  TUESDAY: 'TUESDAY',
+  WEDNESDAY: 'WEDNESDAY',
+  THURSDAY: 'THURSDAY',
+  FRIDAY: 'FRIDAY',
+  SATURDAY: 'SATURDAY',
+  SUNDAY: 'SUNDAY',
+} as const;
+export type WorkoutWeekday = (typeof WorkoutWeekday)[keyof typeof WorkoutWeekday];
 
 export const PlannedSetType = {
   WORK: 'WORK',

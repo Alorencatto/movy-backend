@@ -7,8 +7,8 @@
     {
       "_id": "wrk_opengym",
       "_type": "workspace",
-      "name": "Open Gym API",
-      "description": "Collection para testes locais da API Open Gym. Em desenvolvimento o backend roda com AUTH_DISABLED=true: os tokens abaixo são ignorados. Use o header X-Dev-User-Id (variável dev_user_id) para simular um usuário existente; vazio usa o usuário dev padrão (PERSONAL + TRAINEE)."
+      "name": "Movy API",
+      "description": "Collection para testes locais da API Movy. Em desenvolvimento o backend roda com AUTH_DISABLED=true: os tokens abaixo são ignorados. Use o header X-Dev-User-Id (variável dev_user_id) para simular um usuário existente; vazio usa o usuário dev padrão (PERSONAL + TRAINEE)."
     },
     {
       "_id": "env_opengym",
@@ -16,7 +16,7 @@
       "parentId": "wrk_opengym",
       "name": "Base Environment",
       "data": {
-        "base_url": "http://localhost:3000/v1",
+        "base_url": "http://localhost:4000/v1",
         "access_token": "",
         "refresh_token": "",
         "email": "ana@opengym.local",

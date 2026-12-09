@@ -1,8 +1,26 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Put,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { type AuthUser, CurrentUser } from '../common/auth/decorators';
-import { DeleteAccountDto } from './dto/users.dto';
+import { DeleteAccountDto, SetAvatarFromMediaDto } from './dto/users.dto';
 import { UsersService } from './users.service';
 
 @ApiTags('Users')
@@ -16,6 +34,50 @@ export class UsersController {
   @ApiResponse({ status: 200, description: 'Authenticated user profile' })
   async getMe(@CurrentUser() user: AuthUser) {
     return this.usersService.getMe(user.id);
+  }
+
+  @Put('me/avatar')
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiConsumes('multipart/form-data', 'application/json')
+  @ApiBody({
+    schema: {
+      oneOf: [
+        {
+          type: 'object',
+          required: ['file'],
+          properties: {
+            file: { type: 'string', format: 'binary', description: 'JPEG, PNG or WEBP image' },
+          },
+        },
+        {
+          type: 'object',
+          required: ['mediaId'],
+          properties: {
+            mediaId: { type: 'string', format: 'uuid' },
+          },
+        },
+      ],
+    },
+  })
+  @ApiOperation({
+    summary: 'Create or replace the authenticated user profile photo (student or trainer)',
+  })
+  @ApiResponse({ status: 200, description: 'Profile updated with avatar' })
+  @ApiResponse({ status: 400, description: 'Missing/invalid file or mediaId' })
+  async putAvatar(
+    @CurrentUser() user: AuthUser,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Body() body: SetAvatarFromMediaDto,
+  ) {
+    return this.usersService.setMyAvatar(user.id, file, body.mediaId);
+  }
+
+  @Delete('me/avatar')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Remove the authenticated user profile photo' })
+  @ApiResponse({ status: 200, description: 'Profile without avatar' })
+  async deleteAvatar(@CurrentUser() user: AuthUser) {
+    return this.usersService.clearMyAvatar(user.id);
   }
 
   @Delete('me')

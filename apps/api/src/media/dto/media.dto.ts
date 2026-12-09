@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 
 export class UploadMediaMetadataDto {
   @ApiPropertyOptional({ example: 'user_upload', maxLength: 120 })
@@ -20,6 +20,16 @@ export class UploadMediaMetadataDto {
   @IsString()
   @MaxLength(255)
   attribution?: string;
+}
+
+export class CreateBlobUploadSessionDto extends UploadMediaMetadataDto {
+  @ApiProperty({
+    enum: ['image/jpeg', 'image/png', 'image/webp', 'video/mp4'],
+    example: 'image/jpeg',
+  })
+  @IsString()
+  @IsIn(['image/jpeg', 'image/png', 'image/webp', 'video/mp4'])
+  contentType!: 'image/jpeg' | 'image/png' | 'image/webp' | 'video/mp4';
 }
 
 export class PublicMediaQueryDto {

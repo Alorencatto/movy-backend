@@ -9,6 +9,7 @@
   "scripts": {
     "dev:api": "pnpm --filter @open-gym/api start:dev",
     "build": "pnpm -r build",
+    "vercel-build": "pnpm --filter @open-gym/domain build && pnpm --filter @open-gym/api prisma:generate && pnpm --filter @open-gym/api build && pnpm --filter @open-gym/api prisma:migrate:deploy",
     "lint": "pnpm -r lint",
     "test": "pnpm --filter @open-gym/api test",
     "test:e2e": "pnpm --filter @open-gym/api test:e2e",
@@ -17,6 +18,7 @@
     "prisma:migrate:deploy": "pnpm --filter @open-gym/api prisma:migrate:deploy",
     "prisma:seed": "pnpm --filter @open-gym/api prisma:seed",
     "openapi:export": "pnpm --filter @open-gym/api openapi:export",
+    "openapi:agent": "pnpm openapi:export && node scripts/build-agent-openapi.mjs",
     "seed:api": "node scripts/seed-api.mjs"
   },
   "devDependencies": {

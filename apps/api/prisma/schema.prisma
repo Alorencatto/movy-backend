@@ -1,10 +1,13 @@
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  // Neon pooled URL for runtime; unpooled/direct for migrate (same as DATABASE_URL locally).
+  directUrl = env("DATABASE_URL_UNPOOLED")
 }
 
 enum UserStatus {
@@ -26,6 +29,39 @@ enum ExerciseType {
   REPS
   TIME
   BODYWEIGHT
+  DISTANCE
+}
+
+enum WorkoutModality {
+  STRENGTH
+  RUNNING
+}
+
+enum RunWorkoutType {
+  EASY
+  TEMPO
+  INTERVAL
+  LONG
+  RECOVERY
+  CUSTOM
+}
+
+enum WorkoutSegmentRole {
+  WARMUP
+  WORK
+  RECOVERY
+  COOLDOWN
+  REPEAT_GROUP
+}
+
+enum WorkoutWeekday {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
 }
 
 enum ExerciseStatus {
@@ -98,14 +134,16 @@ enum HealthMetricSource {
 }
 
 model User {
-  id           String     @id @default(uuid()) @db.Uuid
-  name         String     @db.VarChar(120)
-  email        String     @unique @db.VarChar(255)
-  passwordHash String     @map("password_hash") @db.Text
-  status       UserStatus @default(ACTIVE)
-  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id            String     @id @default(uuid()) @db.Uuid
+  name          String     @db.VarChar(120)
+  email         String     @unique @db.VarChar(255)
+  passwordHash  String     @map("password_hash") @db.Text
+  status        UserStatus @default(ACTIVE)
+  avatarMediaId String?    @map("avatar_media_id") @db.Uuid
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  avatarMedia         MediaAsset?          @relation("UserAvatar", fields: [avatarMediaId], references: [id], onDelete: SetNull)
   roles               UserRoleAssignment[]
   trainerLinks        TrainerStudentLink[] @relation("TrainerLinks")
   studentLinks        TrainerStudentLink[] @relation("StudentLinks")
@@ -125,6 +163,7 @@ model User {
   chatMessages        ChatMessage[]        @relation("ChatMessageSender")
   healthMetricSamples HealthMetricSample[]
 
+  @@index([avatarMediaId], map: "idx_users_avatar_media")
   @@map("users")
 }
 
@@ -238,6 +277,7 @@ model MediaAsset {
   updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   owner         User?           @relation("MediaOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  avatarForUsers User[]         @relation("UserAvatar")
   exerciseMedia ExerciseMedia[]
 
   @@index([ownerId, status], map: "idx_media_owner_status")
@@ -281,19 +321,50 @@ model Routine {
 }
 
 model Workout {
-  id        String   @id @default(uuid()) @db.Uuid
-  routineId String   @map("routine_id") @db.Uuid
-  name      String   @db.VarChar(150)
+  id        String           @id @default(uuid()) @db.Uuid
+  routineId String           @map("routine_id") @db.Uuid
+  name      String           @db.VarChar(150)
   position  Int
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  modality  WorkoutModality  @default(STRENGTH)
+  runType   RunWorkoutType?  @map("run_type")
+  scheduledDate DateTime?    @map("scheduled_date") @db.Date
+  scheduledWeekday WorkoutWeekday? @map("scheduled_weekday")
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   routine   Routine           @relation(fields: [routineId], references: [id], onDelete: Cascade)
   exercises WorkoutExercise[]
+  segments  WorkoutSegment[]
   sessions  WorkoutSession[]
 
   @@unique([routineId, position], map: "uq_workouts_routine_position")
   @@map("workouts")
+}
+
+model WorkoutSegment {
+  id                      String             @id @default(uuid()) @db.Uuid
+  workoutId               String             @map("workout_id") @db.Uuid
+  parentId                String?            @map("parent_id") @db.Uuid
+  position                Int
+  role                    WorkoutSegmentRole
+  repeatCount             Int?               @map("repeat_count")
+  targetDistanceMeters    Int?               @map("target_distance_meters")
+  targetDurationSeconds   Int?               @map("target_duration_seconds")
+  targetPaceSecPerKmMin   Int?               @map("target_pace_sec_per_km_min")
+  targetPaceSecPerKmMax   Int?               @map("target_pace_sec_per_km_max")
+  notes                   String?            @db.Text
+  createdAt               DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  workout  Workout          @relation(fields: [workoutId], references: [id], onDelete: Cascade)
+  parent   WorkoutSegment?  @relation("SegmentTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children WorkoutSegment[] @relation("SegmentTree")
+
+  // Sibling uniqueness for root (parent_id IS NULL) and nested segments is enforced
+  // via partial unique indexes in the migration SQL (Postgres NULL semantics).
+  @@index([workoutId], map: "idx_workout_segments_workout")
+  @@index([parentId], map: "idx_workout_segments_parent")
+  @@map("workout_segments")
 }
 
 model WorkoutExercise {

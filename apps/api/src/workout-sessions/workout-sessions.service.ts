@@ -93,6 +93,10 @@ export class WorkoutSessionsService {
         id: true,
         name: true,
         position: true,
+        modality: true,
+        runType: true,
+        scheduledDate: true,
+        scheduledWeekday: true,
         routine: {
           select: {
             id: true,
@@ -102,7 +106,10 @@ export class WorkoutSessionsService {
           },
         },
         _count: {
-          select: { exercises: true },
+          select: {
+            exercises: true,
+            segments: { where: { parentId: null } },
+          },
         },
       },
     });
@@ -112,11 +119,16 @@ export class WorkoutSessionsService {
         id: w.id,
         name: w.name,
         position: w.position,
+        modality: w.modality,
+        runType: w.runType,
+        scheduledDate: w.scheduledDate?.toISOString().slice(0, 10) ?? null,
+        scheduledWeekday: w.scheduledWeekday,
         routineId: w.routine.id,
         routineName: w.routine.name,
         routineRevision: w.routine.revision,
         authorId: w.routine.authorId,
         exerciseCount: w._count.exercises,
+        segmentCount: w._count.segments,
       })),
       limit,
       (last) => ({ position: last.position, id: last.id }),
@@ -174,6 +186,15 @@ export class WorkoutSessionsService {
             },
           },
         },
+        segments: {
+          where: { parentId: null },
+          orderBy: { position: 'asc' },
+          include: {
+            children: {
+              orderBy: { position: 'asc' },
+            },
+          },
+        },
       },
     });
 
@@ -203,6 +224,10 @@ export class WorkoutSessionsService {
         id: workout.id,
         name: workout.name,
         position: workout.position,
+        modality: workout.modality,
+        runType: workout.runType,
+        scheduledDate: workout.scheduledDate?.toISOString().slice(0, 10) ?? null,
+        scheduledWeekday: workout.scheduledWeekday,
         exercises: workout.exercises.map((we) => ({
           id: we.id,
           exerciseId: we.exerciseId,
@@ -237,6 +262,29 @@ export class WorkoutSessionsService {
             targetReps: ps.targetReps,
             targetSeconds: ps.targetSeconds,
             targetLoadKg: ps.targetLoadKg !== null ? Number(ps.targetLoadKg) : null,
+          })),
+        })),
+        segments: workout.segments.map((segment) => ({
+          id: segment.id,
+          position: segment.position,
+          role: segment.role,
+          repeatCount: segment.repeatCount,
+          targetDistanceMeters: segment.targetDistanceMeters,
+          targetDurationSeconds: segment.targetDurationSeconds,
+          targetPaceSecPerKmMin: segment.targetPaceSecPerKmMin,
+          targetPaceSecPerKmMax: segment.targetPaceSecPerKmMax,
+          notes: segment.notes,
+          children: segment.children.map((child) => ({
+            id: child.id,
+            position: child.position,
+            role: child.role,
+            repeatCount: child.repeatCount,
+            targetDistanceMeters: child.targetDistanceMeters,
+            targetDurationSeconds: child.targetDurationSeconds,
+            targetPaceSecPerKmMin: child.targetPaceSecPerKmMin,
+            targetPaceSecPerKmMax: child.targetPaceSecPerKmMax,
+            notes: child.notes,
+            children: [],
           })),
         })),
       },

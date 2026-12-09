@@ -18,11 +18,34 @@ import type {
   ReplaceRoutineDto,
   WorkoutExerciseInputDto,
   WorkoutInputDto,
+  WorkoutSegmentInputDto,
 } from './dto/routines.dto';
 
 interface RoutineCursor {
   createdAt: string;
   id: string;
+}
+
+export interface SerializedWorkoutSegment {
+  id: string;
+  position: number;
+  role: string;
+  repeatCount: number | null;
+  targetDistanceMeters: number | null;
+  targetDurationSeconds: number | null;
+  targetPaceSecPerKmMin: number | null;
+  targetPaceSecPerKmMax: number | null;
+  notes: string | null;
+  children: SerializedWorkoutSegment[];
+}
+
+const LEAF_SEGMENT_ROLES = new Set(['WARMUP', 'WORK', 'RECOVERY', 'COOLDOWN']);
+
+function parseScheduledDate(value?: string | null): Date | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date;
 }
 
 const ROUTINE_DETAIL_INCLUDE = {
@@ -43,6 +66,15 @@ const ROUTINE_DETAIL_INCLUDE = {
             },
           },
           plannedSets: {
+            orderBy: { position: 'asc' as const },
+          },
+        },
+      },
+      segments: {
+        where: { parentId: null },
+        orderBy: { position: 'asc' as const },
+        include: {
+          children: {
             orderBy: { position: 'asc' as const },
           },
         },
@@ -352,11 +384,23 @@ export class RoutinesService {
           select: {
             id: true,
             position: true,
+            scheduledDate: true,
+            scheduledWeekday: true,
             exercises: {
               select: {
                 id: true,
                 position: true,
                 plannedSets: {
+                  select: { id: true, position: true },
+                },
+              },
+            },
+            segments: {
+              where: { parentId: null },
+              select: {
+                id: true,
+                position: true,
+                children: {
                   select: { id: true, position: true },
                 },
               },
@@ -559,52 +603,224 @@ export class RoutinesService {
         workoutIds.add(workout.id);
       }
 
-      const exercisePositions = new Set<number>();
-      const exerciseIds = new Set<string>();
-      for (const ex of workout.exercises) {
-        if (exercisePositions.has(ex.position)) {
+      const modality = workout.modality ?? 'STRENGTH';
+      const exercises = workout.exercises ?? [];
+      const segments = workout.segments ?? [];
+
+      if (workout.scheduledDate && workout.scheduledWeekday) {
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          ErrorCode.VALIDATION_ERROR,
+          'Workout cannot define both scheduledDate and scheduledWeekday.',
+        );
+      }
+
+      if (modality === 'STRENGTH') {
+        if (workout.runType != null) {
           throw new AppException(
             HttpStatus.BAD_REQUEST,
             ErrorCode.VALIDATION_ERROR,
-            'Duplicate exercise position in workout.',
+            'STRENGTH workouts cannot have runType.',
           );
         }
-        exercisePositions.add(ex.position);
+        if (segments.length > 0) {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            ErrorCode.VALIDATION_ERROR,
+            'STRENGTH workouts cannot have segments.',
+          );
+        }
+        this.validateStrengthExercises(exercises);
+      } else {
+        if (!workout.runType) {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            ErrorCode.VALIDATION_ERROR,
+            'RUNNING workouts require runType.',
+          );
+        }
+        if (exercises.length > 0) {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            ErrorCode.VALIDATION_ERROR,
+            'RUNNING workouts cannot have strength exercises.',
+          );
+        }
+        if (segments.length === 0) {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            ErrorCode.VALIDATION_ERROR,
+            'RUNNING workouts require at least one segment.',
+          );
+        }
+        this.validateRunningSegments(segments, false);
+      }
+    }
+  }
 
-        if (ex.id) {
-          if (exerciseIds.has(ex.id)) {
+  private validateStrengthExercises(exercises: WorkoutExerciseInputDto[]): void {
+    const exercisePositions = new Set<number>();
+    const exerciseIds = new Set<string>();
+    for (const ex of exercises) {
+      if (exercisePositions.has(ex.position)) {
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          ErrorCode.VALIDATION_ERROR,
+          'Duplicate exercise position in workout.',
+        );
+      }
+      exercisePositions.add(ex.position);
+
+      if (ex.id) {
+        if (exerciseIds.has(ex.id)) {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            ErrorCode.VALIDATION_ERROR,
+            'Duplicate workout-exercise id in workout payload.',
+          );
+        }
+        exerciseIds.add(ex.id);
+      }
+
+      const setPositions = new Set<number>();
+      const setIds = new Set<string>();
+      for (const set of ex.plannedSets) {
+        if (setPositions.has(set.position)) {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            ErrorCode.VALIDATION_ERROR,
+            'Duplicate planned set position in exercise.',
+          );
+        }
+        setPositions.add(set.position);
+
+        if (set.id) {
+          if (setIds.has(set.id)) {
             throw new AppException(
               HttpStatus.BAD_REQUEST,
               ErrorCode.VALIDATION_ERROR,
-              'Duplicate workout-exercise id in workout payload.',
+              'Duplicate planned set id in exercise payload.',
             );
           }
-          exerciseIds.add(ex.id);
+          setIds.add(set.id);
         }
+      }
+    }
+  }
 
-        const setPositions = new Set<number>();
-        const setIds = new Set<string>();
-        for (const set of ex.plannedSets) {
-          if (setPositions.has(set.position)) {
-            throw new AppException(
-              HttpStatus.BAD_REQUEST,
-              ErrorCode.VALIDATION_ERROR,
-              'Duplicate planned set position in exercise.',
-            );
-          }
-          setPositions.add(set.position);
+  private validateRunningSegments(segments: WorkoutSegmentInputDto[], nested: boolean): void {
+    const positions = new Set<number>();
+    const ids = new Set<string>();
 
-          if (set.id) {
-            if (setIds.has(set.id)) {
-              throw new AppException(
-                HttpStatus.BAD_REQUEST,
-                ErrorCode.VALIDATION_ERROR,
-                'Duplicate planned set id in exercise payload.',
-              );
-            }
-            setIds.add(set.id);
-          }
+    for (const segment of segments) {
+      if (positions.has(segment.position)) {
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          ErrorCode.VALIDATION_ERROR,
+          'Duplicate segment position in workout.',
+        );
+      }
+      positions.add(segment.position);
+
+      if (segment.id) {
+        if (ids.has(segment.id)) {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            ErrorCode.VALIDATION_ERROR,
+            'Duplicate segment id in workout payload.',
+          );
         }
+        ids.add(segment.id);
+      }
+
+      const children = segment.children ?? [];
+
+      if (segment.role === 'REPEAT_GROUP') {
+        if (nested) {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            ErrorCode.VALIDATION_ERROR,
+            'Nested REPEAT_GROUP is not allowed.',
+          );
+        }
+        if (segment.repeatCount == null || segment.repeatCount < 2) {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            ErrorCode.VALIDATION_ERROR,
+            'REPEAT_GROUP requires repeatCount >= 2.',
+          );
+        }
+        if (
+          segment.targetDistanceMeters != null ||
+          segment.targetDurationSeconds != null ||
+          segment.targetPaceSecPerKmMin != null ||
+          segment.targetPaceSecPerKmMax != null
+        ) {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            ErrorCode.VALIDATION_ERROR,
+            'REPEAT_GROUP cannot have distance, duration, or pace targets.',
+          );
+        }
+        if (children.length === 0) {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            ErrorCode.VALIDATION_ERROR,
+            'REPEAT_GROUP requires at least one child segment.',
+          );
+        }
+        this.validateRunningSegments(children, true);
+        continue;
+      }
+
+      if (!LEAF_SEGMENT_ROLES.has(segment.role)) {
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          ErrorCode.VALIDATION_ERROR,
+          `Invalid segment role: ${segment.role}.`,
+        );
+      }
+
+      if (segment.repeatCount != null) {
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          ErrorCode.VALIDATION_ERROR,
+          'Leaf segments cannot have repeatCount.',
+        );
+      }
+      if (children.length > 0) {
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          ErrorCode.VALIDATION_ERROR,
+          'Leaf segments cannot have children.',
+        );
+      }
+
+      const hasTarget =
+        segment.targetDistanceMeters != null ||
+        segment.targetDurationSeconds != null ||
+        segment.targetPaceSecPerKmMin != null ||
+        segment.targetPaceSecPerKmMax != null ||
+        Boolean(segment.notes?.trim());
+
+      if (!hasTarget) {
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          ErrorCode.VALIDATION_ERROR,
+          'Leaf segments require at least one target or notes.',
+        );
+      }
+
+      if (
+        segment.targetPaceSecPerKmMin != null &&
+        segment.targetPaceSecPerKmMax != null &&
+        segment.targetPaceSecPerKmMin > segment.targetPaceSecPerKmMax
+      ) {
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          ErrorCode.VALIDATION_ERROR,
+          'targetPaceSecPerKmMin cannot be greater than targetPaceSecPerKmMax.',
+        );
       }
     }
   }
@@ -615,7 +831,7 @@ export class RoutinesService {
   ): Promise<void> {
     const exerciseIds: string[] = [];
     for (const workout of workouts) {
-      for (const ex of workout.exercises) {
+      for (const ex of workout.exercises ?? []) {
         exerciseIds.push(ex.exerciseId);
       }
     }
@@ -644,6 +860,10 @@ export class RoutinesService {
           routineId,
           name: workout.name,
           position: workout.position,
+          modality: workout.modality,
+          runType: workout.runType,
+          scheduledDate: workout.scheduledDate,
+          scheduledWeekday: workout.scheduledWeekday,
         },
       });
 
@@ -673,6 +893,43 @@ export class RoutinesService {
           });
         }
       }
+
+      for (const segment of workout.segments) {
+        const parentId = randomUUID();
+        await tx.workoutSegment.create({
+          data: {
+            id: parentId,
+            workoutId: createdWorkout.id,
+            parentId: null,
+            position: segment.position,
+            role: segment.role,
+            repeatCount: segment.repeatCount,
+            targetDistanceMeters: segment.targetDistanceMeters,
+            targetDurationSeconds: segment.targetDurationSeconds,
+            targetPaceSecPerKmMin: segment.targetPaceSecPerKmMin,
+            targetPaceSecPerKmMax: segment.targetPaceSecPerKmMax,
+            notes: segment.notes,
+          },
+        });
+
+        if (segment.children.length > 0) {
+          await tx.workoutSegment.createMany({
+            data: segment.children.map((child) => ({
+              id: randomUUID(),
+              workoutId: createdWorkout.id,
+              parentId,
+              position: child.position,
+              role: child.role,
+              repeatCount: child.repeatCount,
+              targetDistanceMeters: child.targetDistanceMeters,
+              targetDurationSeconds: child.targetDurationSeconds,
+              targetPaceSecPerKmMin: child.targetPaceSecPerKmMin,
+              targetPaceSecPerKmMax: child.targetPaceSecPerKmMax,
+              notes: child.notes,
+            })),
+          });
+        }
+      }
     }
   }
 
@@ -686,6 +943,11 @@ export class RoutinesService {
         id: string;
         position: number;
         plannedSets: Array<{ id: string; position: number }>;
+      }>;
+      segments: Array<{
+        id: string;
+        position: number;
+        children: Array<{ id: string; position: number }>;
       }>;
     }>,
     workouts: WorkoutInputDto[],
@@ -719,12 +981,17 @@ export class RoutinesService {
       resolved.push({ workout, workoutId, existing });
 
       if (existing) {
+        const modality = workout.modality ?? 'STRENGTH';
         // Temporary high position avoids unique(routineId, position) conflicts on reorder
         // (CHECK constraints require position >= 1)
         await tx.workout.update({
           where: { id: existing.id },
           data: {
             name: workout.name.trim(),
+            modality,
+            runType: modality === 'RUNNING' ? (workout.runType ?? null) : null,
+            scheduledDate: parseScheduledDate(workout.scheduledDate),
+            scheduledWeekday: workout.scheduledWeekday ?? null,
             position: 1_000_000 + index,
           },
         });
@@ -742,12 +1009,24 @@ export class RoutinesService {
           where: { id: item.workoutId },
           data: { position: item.workout.position },
         });
-        await this.upsertExercisesGraph(
-          tx,
-          item.workoutId,
-          item.existing.exercises,
-          item.workout.exercises,
-        );
+        const modality = item.workout.modality ?? 'STRENGTH';
+        if (modality === 'STRENGTH') {
+          await tx.workoutSegment.deleteMany({ where: { workoutId: item.workoutId } });
+          await this.upsertExercisesGraph(
+            tx,
+            item.workoutId,
+            item.existing.exercises,
+            item.workout.exercises ?? [],
+          );
+        } else {
+          await tx.workoutExercise.deleteMany({ where: { workoutId: item.workoutId } });
+          await this.upsertSegmentsGraph(
+            tx,
+            item.workoutId,
+            item.existing.segments,
+            item.workout.segments ?? [],
+          );
+        }
       } else {
         await this.createWorkoutNode(tx, routineId, item.workout, item.workoutId);
       }
@@ -903,23 +1182,208 @@ export class RoutinesService {
     }
   }
 
+  private async upsertSegmentsGraph(
+    tx: Prisma.TransactionClient,
+    workoutId: string,
+    existingRoots: Array<{
+      id: string;
+      position: number;
+      children: Array<{ id: string; position: number }>;
+    }>,
+    segments: WorkoutSegmentInputDto[],
+  ): Promise<void> {
+    const existingById = new Map(existingRoots.map((s) => [s.id, s]));
+    const existingByPosition = new Map(existingRoots.map((s) => [s.position, s]));
+    const claimedIds = new Set<string>();
+    const keepIds = new Set<string>();
+    const resolved: Array<{
+      segment: WorkoutSegmentInputDto;
+      id: string;
+      existing: (typeof existingRoots)[number] | null;
+    }> = [];
+
+    for (const [index, segment] of segments.entries()) {
+      let existing: (typeof existingRoots)[number] | null = null;
+      if (segment.id && existingById.has(segment.id) && !claimedIds.has(segment.id)) {
+        existing = existingById.get(segment.id)!;
+      } else {
+        const positional = existingByPosition.get(segment.position);
+        if (positional && !claimedIds.has(positional.id)) {
+          existing = positional;
+        }
+      }
+      if (existing) {
+        claimedIds.add(existing.id);
+      }
+
+      const id = existing?.id ?? randomUUID();
+      keepIds.add(id);
+      resolved.push({ segment, id, existing });
+
+      if (existing) {
+        await tx.workoutSegment.update({
+          where: { id: existing.id },
+          data: {
+            ...this.segmentScalarData(segment),
+            position: 1_000_000 + index,
+          },
+        });
+      }
+    }
+
+    const toDelete = existingRoots.filter((s) => !keepIds.has(s.id)).map((s) => s.id);
+    if (toDelete.length > 0) {
+      await tx.workoutSegment.deleteMany({ where: { id: { in: toDelete } } });
+    }
+
+    for (const item of resolved) {
+      if (item.existing) {
+        await tx.workoutSegment.update({
+          where: { id: item.id },
+          data: { position: item.segment.position },
+        });
+        await this.upsertChildSegmentsGraph(
+          tx,
+          workoutId,
+          item.id,
+          item.existing.children,
+          item.segment.children ?? [],
+        );
+      } else {
+        await this.createSegmentNode(tx, workoutId, null, item.segment, item.id);
+      }
+    }
+  }
+
+  private async upsertChildSegmentsGraph(
+    tx: Prisma.TransactionClient,
+    workoutId: string,
+    parentId: string,
+    existingChildren: Array<{ id: string; position: number }>,
+    children: WorkoutSegmentInputDto[],
+  ): Promise<void> {
+    const existingById = new Map(existingChildren.map((s) => [s.id, s]));
+    const existingByPosition = new Map(existingChildren.map((s) => [s.position, s]));
+    const claimedIds = new Set<string>();
+    const keepIds = new Set<string>();
+    const resolved: Array<{
+      segment: WorkoutSegmentInputDto;
+      id: string;
+      existing: (typeof existingChildren)[number] | null;
+    }> = [];
+
+    for (const [index, segment] of children.entries()) {
+      let existing: (typeof existingChildren)[number] | null = null;
+      if (segment.id && existingById.has(segment.id) && !claimedIds.has(segment.id)) {
+        existing = existingById.get(segment.id)!;
+      } else {
+        const positional = existingByPosition.get(segment.position);
+        if (positional && !claimedIds.has(positional.id)) {
+          existing = positional;
+        }
+      }
+      if (existing) {
+        claimedIds.add(existing.id);
+      }
+
+      const id = existing?.id ?? randomUUID();
+      keepIds.add(id);
+      resolved.push({ segment, id, existing });
+
+      if (existing) {
+        await tx.workoutSegment.update({
+          where: { id: existing.id },
+          data: {
+            ...this.segmentScalarData(segment),
+            position: 1_000_000 + index,
+          },
+        });
+      }
+    }
+
+    const toDelete = existingChildren.filter((s) => !keepIds.has(s.id)).map((s) => s.id);
+    if (toDelete.length > 0) {
+      await tx.workoutSegment.deleteMany({ where: { id: { in: toDelete } } });
+    }
+
+    for (const item of resolved) {
+      if (item.existing) {
+        await tx.workoutSegment.update({
+          where: { id: item.id },
+          data: { position: item.segment.position },
+        });
+      } else {
+        await this.createSegmentNode(tx, workoutId, parentId, item.segment, item.id);
+      }
+    }
+  }
+
+  private segmentScalarData(segment: WorkoutSegmentInputDto) {
+    return {
+      role: segment.role,
+      repeatCount: segment.role === 'REPEAT_GROUP' ? (segment.repeatCount ?? null) : null,
+      targetDistanceMeters:
+        segment.role === 'REPEAT_GROUP' ? null : (segment.targetDistanceMeters ?? null),
+      targetDurationSeconds:
+        segment.role === 'REPEAT_GROUP' ? null : (segment.targetDurationSeconds ?? null),
+      targetPaceSecPerKmMin:
+        segment.role === 'REPEAT_GROUP' ? null : (segment.targetPaceSecPerKmMin ?? null),
+      targetPaceSecPerKmMax:
+        segment.role === 'REPEAT_GROUP' ? null : (segment.targetPaceSecPerKmMax ?? null),
+      notes: segment.notes?.trim() || null,
+    };
+  }
+
+  private async createSegmentNode(
+    tx: Prisma.TransactionClient,
+    workoutId: string,
+    parentId: string | null,
+    segment: WorkoutSegmentInputDto,
+    segmentId: string,
+  ): Promise<void> {
+    await tx.workoutSegment.create({
+      data: {
+        id: segmentId,
+        workoutId,
+        parentId,
+        position: segment.position,
+        ...this.segmentScalarData(segment),
+      },
+    });
+
+    for (const child of segment.children ?? []) {
+      await this.createSegmentNode(tx, workoutId, segmentId, child, child.id ?? randomUUID());
+    }
+  }
+
   private async createWorkoutNode(
     tx: Prisma.TransactionClient,
     routineId: string,
     workout: WorkoutInputDto,
     workoutId: string,
   ): Promise<void> {
+    const modality = workout.modality ?? 'STRENGTH';
     await tx.workout.create({
       data: {
         id: workoutId,
         routineId,
         name: workout.name.trim(),
         position: workout.position,
+        modality,
+        runType: modality === 'RUNNING' ? (workout.runType ?? null) : null,
+        scheduledDate: parseScheduledDate(workout.scheduledDate),
+        scheduledWeekday: workout.scheduledWeekday ?? null,
       },
     });
 
-    for (const ex of workout.exercises) {
-      await this.createExerciseNode(tx, workoutId, ex, ex.id ?? randomUUID());
+    if (modality === 'STRENGTH') {
+      for (const ex of workout.exercises ?? []) {
+        await this.createExerciseNode(tx, workoutId, ex, ex.id ?? randomUUID());
+      }
+    } else {
+      for (const segment of workout.segments ?? []) {
+        await this.createSegmentNode(tx, workoutId, null, segment, segment.id ?? randomUUID());
+      }
     }
   }
 
@@ -971,6 +1435,44 @@ export class RoutinesService {
     };
   }
 
+  private serializeSegment(
+    segment: {
+      id: string;
+      position: number;
+      role: string;
+      repeatCount: number | null;
+      targetDistanceMeters: number | null;
+      targetDurationSeconds: number | null;
+      targetPaceSecPerKmMin: number | null;
+      targetPaceSecPerKmMax: number | null;
+      notes: string | null;
+    },
+    children: Array<{
+      id: string;
+      position: number;
+      role: string;
+      repeatCount: number | null;
+      targetDistanceMeters: number | null;
+      targetDurationSeconds: number | null;
+      targetPaceSecPerKmMin: number | null;
+      targetPaceSecPerKmMax: number | null;
+      notes: string | null;
+    }> = [],
+  ): SerializedWorkoutSegment {
+    return {
+      id: segment.id,
+      position: segment.position,
+      role: segment.role,
+      repeatCount: segment.repeatCount,
+      targetDistanceMeters: segment.targetDistanceMeters,
+      targetDurationSeconds: segment.targetDurationSeconds,
+      targetPaceSecPerKmMin: segment.targetPaceSecPerKmMin,
+      targetPaceSecPerKmMax: segment.targetPaceSecPerKmMax,
+      notes: segment.notes,
+      children: children.map((child) => this.serializeSegment(child)),
+    };
+  }
+
   private serializeRoutine(routine: RoutineWithDetails) {
     return {
       id: routine.id,
@@ -986,6 +1488,10 @@ export class RoutinesService {
         id: w.id,
         name: w.name,
         position: w.position,
+        modality: w.modality,
+        runType: w.runType,
+        scheduledDate: w.scheduledDate?.toISOString().slice(0, 10) ?? null,
+        scheduledWeekday: w.scheduledWeekday,
         exercises: w.exercises.map((we) => ({
           id: we.id,
           exerciseId: we.exerciseId,
@@ -1002,6 +1508,7 @@ export class RoutinesService {
             targetLoadKg: ps.targetLoadKg !== null ? Number(ps.targetLoadKg) : null,
           })),
         })),
+        segments: w.segments.map((segment) => this.serializeSegment(segment, segment.children)),
       })),
     };
   }

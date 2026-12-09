@@ -29,9 +29,9 @@ export function configureApp(app: INestApplication) {
   );
 
   const swaggerConfig = new DocumentBuilder()
-    .setTitle('Open Gym API')
+    .setTitle('Movy API')
     .setDescription(
-      'Backend MVP for Open Gym (Personal Trainers, Linked Students & Solo Trainees). ' +
+      'Backend MVP for Movy (Personal Trainers, Linked Students & Solo Trainees). ' +
         'When AUTH_DISABLED=true (development only), protected routes do not require a Bearer token; ' +
         'use the X-Dev-User-Id header to impersonate an existing user.',
     )

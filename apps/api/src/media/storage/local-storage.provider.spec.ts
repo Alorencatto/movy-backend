@@ -9,17 +9,32 @@ import { LocalStorageProvider } from './local-storage.provider';
 describe('LocalStorageProvider', () => {
   let tmpDir: string;
   let provider: LocalStorageProvider;
+  let previousVercel: string | undefined;
+  let previousLambda: string | undefined;
 
   beforeEach(async () => {
+    previousVercel = process.env.VERCEL;
+    previousLambda = process.env.AWS_LAMBDA_FUNCTION_NAME;
+    delete process.env.VERCEL;
+    delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+
     tmpDir = await mkdtemp(path.join(os.tmpdir(), 'opengym-storage-'));
     const configService = {
-      get: (key: keyof EnvConfig) => (key === 'UPLOAD_DIR' ? tmpDir : undefined),
+      get: (key: keyof EnvConfig) => {
+        if (key === 'UPLOAD_DIR') return tmpDir;
+        if (key === 'STORAGE_DRIVER') return 'local';
+        return undefined;
+      },
     } as unknown as ConfigService<EnvConfig, true>;
     provider = new LocalStorageProvider(configService);
     await provider.onModuleInit();
   });
 
   afterEach(async () => {
+    if (previousVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = previousVercel;
+    if (previousLambda === undefined) delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+    else process.env.AWS_LAMBDA_FUNCTION_NAME = previousLambda;
     await rm(tmpDir, { recursive: true, force: true });
   });
 

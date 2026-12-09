@@ -1,0 +1,152 @@
+# Catálogo de endpoints — Movy API `/v1`
+
+Legenda de papéis (com `AUTH_DISABLED=false`):  
+`any` = autenticado; `P` = PERSONAL; `T` = TRAINEE; `public` = sem auth.
+
+Com `AUTH_DISABLED=true`, papéis não bloqueiam; use `X-Dev-User-Id` para identidade.
+
+---
+
+## Health
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| GET | `/health` | public | Liveness |
+| GET | `/health/ready` | public | Readiness (DB) |
+
+## Auth
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| POST | `/auth/register` | public | Cadastro + papéis iniciais |
+| POST | `/auth/login` | public | Access + refresh |
+| POST | `/auth/refresh` | public | Rotaciona refresh |
+| POST | `/auth/logout` | any* | Revoga refresh (precisa access se auth ligada) |
+
+## Users
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| GET | `/me` | any | Perfil atual |
+| DELETE | `/me` | any | Soft-delete / anonimização |
+
+## Relationships
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| GET | `/me/trainers` | T | Personais do aluno |
+| GET | `/students` | P | Alunos + convites + lastWorkoutAt |
+| GET | `/students/:id` | P | Detalhe do aluno vinculado |
+| POST | `/invitations` | P | Cria convite (token 1×) |
+| POST | `/invitations/accept` | T | Aceita convite |
+| POST | `/invitations/:id/resend` | P | Reenvia e-mail do convite |
+| DELETE | `/invitations/:id` | P | Revoga convite |
+| DELETE | `/students/:id/link` | P ou T | Encerra vínculo |
+
+## Exercises & muscles
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| GET | `/muscles` | any | Catálogo de músculos |
+| GET | `/exercises` | any | Busca (q, category, exerciseType, muscle, scope) |
+| POST | `/exercises` | any | Cria exercício privado |
+| PATCH | `/exercises/:id` | any | Atualiza (dono) |
+
+`exerciseType`: `REPS` \| `TIME` \| `BODYWEIGHT` \| `DISTANCE`
+
+## Media
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| POST | `/media` | any | Upload multipart |
+| GET | `/me/media` | any | Lista mídia do usuário |
+| POST | `/media/:id/signed-url` | any | URL assinada (preferir na UI) |
+| GET | `/media/:id` | any | Download autenticado (+ Range) |
+| GET | `/public/media/:id` | public | Acesso público quando permitido |
+| DELETE | `/media/:id` | any | Remove mídia |
+
+## Routines
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| GET | `/me/routines` | any | Rotinas do trainee (solo + ACTIVE de personal) |
+| POST | `/me/routines` | any | Cria rotina própria (DRAFT) |
+| GET | `/students/:id/routines` | P | Rotinas do personal para o aluno |
+| POST | `/students/:id/routines` | P | Atribui rotina DRAFT ao aluno |
+| GET | `/routines/:id` | autor ou aluno* | Detalhe (aluno só ACTIVE) |
+| PUT | `/routines/:id` | autor | Upsert + `baseRevision` |
+| POST | `/routines/:id/activate` | autor | DRAFT → ACTIVE |
+| POST | `/routines/:id/copy` | autor | Cópia / template |
+| GET | `/me/routine-templates` | any | Lista templates do autor |
+| POST | `/routine-templates/:id/apply` | P | Aplica template a aluno |
+
+Workout no body: `modality` `STRENGTH`\|`RUNNING`; RUNNING exige `runType` + `segments`.
+
+## Workout sessions (execução força)
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| GET | `/me/workouts` | T | Treinos ACTIVE disponíveis |
+| GET | `/me/workouts/:id/offline-package` | T | Pacote offline (força ou segmentos) |
+| POST | `/me/workout-sessions` | T | Submit idempotente (força) |
+| GET | `/me/workout-sessions` | T | Histórico próprio |
+| GET | `/me/workout-sessions/:id` | T | Detalhe |
+| PATCH | `/me/workout-sessions/:id` | T | Edição na janela |
+| GET | `/students/:id/workout-sessions` | P | Sessões do aluno |
+
+## History
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| GET | `/me/exercises/:id/history` | T | Histórico por exercício |
+| GET | `/me/exercises/:id/load-evolution` | T | Série temporal de carga |
+| GET | `/students/:studentId/exercises/:id/load-evolution` | P | Evolução do aluno |
+
+## Sharing
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| POST | `/routines/:id/share-links` | autor | Cria link (token 1×) |
+| DELETE | `/routines/:id/share-links/:linkId` | autor | Revoga |
+| GET | `/public/routines/:token` | public | Leitura pública mínima |
+
+## Chat
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| GET | `/me/chat/threads` | any | Threads do usuário |
+| POST | `/students/:id/chat/thread` | P | Abre/obtém thread com aluno |
+| POST | `/me/trainers/:id/chat/thread` | T | Abre/obtém thread com personal |
+| GET | `/chat/threads/:id/messages` | participante | Lista mensagens |
+| POST | `/chat/threads/:id/messages` | participante | Envia mensagem |
+| POST | `/chat/threads/:id/read` | participante | Marca lidas |
+
+## Health metrics
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| POST | `/me/health-metrics/batch` | T | Ingestão batch |
+| GET | `/me/health-metrics` | T | Janela / filtros |
+| GET | `/students/:id/health-metrics` | P | Métricas do aluno |
+| GET | `/me/workout-sessions/:id/health-metrics` | T | Por sessão |
+| GET | `/me/workout-sessions/:id/health-metrics/summary` | T | Summary |
+| GET | `/students/:id/workout-sessions/:sessionId/health-metrics` | P | Por sessão (personal) |
+| GET | `/students/:id/workout-sessions/:sessionId/health-metrics/summary` | P | Summary (personal) |
+
+## Notifications (push)
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| POST | `/me/device-tokens` | any | Registra device token |
+| DELETE | `/me/device-tokens/:id` | any | Revoga device token |
+
+---
+
+## Query comum de paginação
+
+| Param | Tipo | Default / range |
+|---|---|---|
+| `limit` | int | 20 (1–100) |
+| `cursor` | string | opaco; omitir na 1ª página |
+
+Resposta: `{ "items": [...], "nextCursor": string | null }`

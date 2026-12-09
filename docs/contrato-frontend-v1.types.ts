@@ -1,5 +1,5 @@
 /**
- * Open Gym API v1 — contrato de dados (rascunho 1.0)
+ * Movy API v1 — contrato de dados (rascunho 1.0)
  *
  * Tipos derivados do código atual de apps/api. Não há dependência de runtime.
  * Datas são strings ISO-8601 em UTC (ex.: "2026-12-07T10:00:00.000Z").
@@ -24,7 +24,13 @@ export type UserStatus = 'ACTIVE' | 'DISABLED';
 
 export type EmailDeliveryStatus = 'PENDING' | 'SENT' | 'FAILED' | 'SKIPPED';
 
-export type ExerciseType = 'REPS' | 'TIME' | 'BODYWEIGHT';
+export type ExerciseType = 'REPS' | 'TIME' | 'BODYWEIGHT' | 'DISTANCE';
+
+export type WorkoutModality = 'STRENGTH' | 'RUNNING';
+
+export type RunWorkoutType = 'EASY' | 'TEMPO' | 'INTERVAL' | 'LONG' | 'RECOVERY' | 'CUSTOM';
+
+export type WorkoutSegmentRole = 'WARMUP' | 'WORK' | 'RECOVERY' | 'COOLDOWN' | 'REPEAT_GROUP';
 
 /** ARCHIVED existe no banco, mas ainda não é produzido pela API. */
 export type ExerciseStatus = 'ACTIVE' | 'ARCHIVED';
@@ -100,6 +106,16 @@ export interface CursorQuery {
 /* Autenticação e usuário                                                     */
 /* -------------------------------------------------------------------------- */
 
+export interface ProfileAvatarView {
+  mediaId: UUID;
+  mimeType: string;
+  /** Relative path including query for <img src>, e.g. /v1/public/media/{id}?exp=...&sig=... */
+  path: string;
+  /** Absolute when PUBLIC_API_BASE_URL is set; otherwise equals path. */
+  url: string;
+  expiresAt: ISODateString;
+}
+
 export interface AuthUserSummary {
   id: UUID;
   name: string;
@@ -107,6 +123,8 @@ export interface AuthUserSummary {
   status: UserStatus;
   roles: UserRole[];
   createdAt: ISODateString;
+  /** Present on GET /me; null when unset. Auth login/register may omit until refreshed via GET /me. */
+  avatar?: ProfileAvatarView | null;
 }
 
 export interface AuthSessionResponse {
@@ -168,6 +186,7 @@ export interface StudentListItem {
   lastWorkoutAt: ISODateString | null;
   /** Dias civis UTC desde lastWorkoutAt; null se nunca treinou. */
   daysSinceLastWorkout: number | null;
+  avatar: ProfileAvatarView | null;
 }
 
 export interface PendingInvitation {
@@ -229,6 +248,7 @@ export interface InvitationAccepted {
   trainer: {
     id: UUID;
     name: string;
+    avatar: ProfileAvatarView | null;
   };
 }
 
@@ -237,6 +257,7 @@ export interface TrainerListItem {
   trainerId: UUID;
   name: string;
   acceptedAt: ISODateString;
+  avatar: ProfileAvatarView | null;
 }
 
 export interface TrainerListResponse {
@@ -268,6 +289,12 @@ export interface StudentSummary {
   linkedAt: ISODateString;
   lastWorkoutAt: ISODateString | null;
   daysSinceLastWorkout: number | null;
+  avatar: ProfileAvatarView | null;
+}
+
+/** PUT /me/avatar — multipart `file` XOR JSON `{ mediaId }`. */
+export interface SetAvatarFromMediaRequest {
+  mediaId: UUID;
 }
 
 export interface EndLinkResponse {
@@ -414,11 +441,27 @@ export interface RoutineExerciseView {
   plannedSets: PlannedSetView[];
 }
 
+export interface WorkoutSegmentView {
+  id: UUID;
+  position: number;
+  role: WorkoutSegmentRole;
+  repeatCount: number | null;
+  targetDistanceMeters: number | null;
+  targetDurationSeconds: number | null;
+  targetPaceSecPerKmMin: number | null;
+  targetPaceSecPerKmMax: number | null;
+  notes: string | null;
+  children: WorkoutSegmentView[];
+}
+
 export interface RoutineWorkoutView {
   id: UUID;
   name: string;
   position: number;
+  modality: WorkoutModality;
+  runType: RunWorkoutType | null;
   exercises: RoutineExerciseView[];
+  segments: WorkoutSegmentView[];
 }
 
 export interface RoutineDetail {
@@ -462,6 +505,23 @@ export interface WorkoutExerciseInput {
   plannedSets: PlannedSetInput[];
 }
 
+export interface WorkoutSegmentInput {
+  /** Preserve across PUT when present and belonging to the workout. */
+  id?: UUID;
+  /** 1–100. */
+  position: number;
+  role: WorkoutSegmentRole;
+  /** Obrigatório e ≥2 quando role = REPEAT_GROUP. */
+  repeatCount?: number | null;
+  targetDistanceMeters?: number | null;
+  targetDurationSeconds?: number | null;
+  targetPaceSecPerKmMin?: number | null;
+  targetPaceSecPerKmMax?: number | null;
+  notes?: string | null;
+  /** Só permitido em REPEAT_GROUP (folhas; sem aninhamento de grupo). */
+  children?: WorkoutSegmentInput[];
+}
+
 export interface WorkoutInput {
   /** Envie o ID existente ao editar para preservar o vínculo. */
   id?: UUID;
@@ -469,7 +529,14 @@ export interface WorkoutInput {
   name: string;
   /** 1–100. */
   position: number;
-  exercises: WorkoutExerciseInput[];
+  /** Default STRENGTH. */
+  modality?: WorkoutModality;
+  /** Obrigatório quando modality = RUNNING. */
+  runType?: RunWorkoutType | null;
+  /** STRENGTH: lista de exercícios (pode ser []). RUNNING: deve ser []. */
+  exercises?: WorkoutExerciseInput[];
+  /** RUNNING: segmentos não vazios. STRENGTH: deve ser []. */
+  segments?: WorkoutSegmentInput[];
 }
 
 export interface CreateRoutineRequest {
@@ -514,11 +581,15 @@ export interface AvailableWorkoutItem {
   id: UUID;
   name: string;
   position: number;
+  modality: WorkoutModality;
+  runType: RunWorkoutType | null;
   routineId: UUID;
   routineName: string;
   routineRevision: number;
   authorId: UUID;
   exerciseCount: number;
+  /** Segmentos raiz (parentId null). */
+  segmentCount: number;
 }
 
 export interface ExerciseLastLoad {
@@ -565,7 +636,10 @@ export interface OfflinePackage {
     id: UUID;
     name: string;
     position: number;
+    modality: WorkoutModality;
+    runType: RunWorkoutType | null;
     exercises: OfflinePackageExercise[];
+    segments: WorkoutSegmentView[];
   };
 }
 
@@ -739,10 +813,25 @@ export interface PublicExercise {
   plannedSets: PublicPlannedSet[];
 }
 
+export interface PublicWorkoutSegment {
+  position: number;
+  role: WorkoutSegmentRole;
+  repeatCount: number | null;
+  targetDistanceMeters: number | null;
+  targetDurationSeconds: number | null;
+  targetPaceSecPerKmMin: number | null;
+  targetPaceSecPerKmMax: number | null;
+  notes: string | null;
+  children: PublicWorkoutSegment[];
+}
+
 export interface PublicWorkout {
   name: string;
   position: number;
+  modality: WorkoutModality;
+  runType: RunWorkoutType | null;
   exercises: PublicExercise[];
+  segments: PublicWorkoutSegment[];
 }
 
 export interface PublicRoutine {

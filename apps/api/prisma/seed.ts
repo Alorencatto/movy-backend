@@ -90,6 +90,30 @@ const PILOT_EXERCISES: Array<{
     instructions: 'Antebraços apoiados, mantenha abdômen e glúteos contraídos sem deixar o quadril cair.',
     muscles: [{ slug: 'core', role: MuscleRole.PRIMARY }],
   },
+  {
+    id: '10000000-0000-4000-8000-000000000007',
+    name: 'Corrida',
+    category: 'cardio',
+    exerciseType: ExerciseType.DISTANCE,
+    instructions: 'Corrida contínua. Ajuste pace e distância conforme a prescrição do treino.',
+    muscles: [
+      { slug: 'quadriceps', role: MuscleRole.PRIMARY },
+      { slug: 'hamstrings', role: MuscleRole.SECONDARY },
+      { slug: 'calves', role: MuscleRole.SECONDARY },
+      { slug: 'glutes', role: MuscleRole.SECONDARY },
+    ],
+  },
+  {
+    id: '10000000-0000-4000-8000-000000000008',
+    name: 'Trote',
+    category: 'cardio',
+    exerciseType: ExerciseType.DISTANCE,
+    instructions: 'Trote leve / recuperação ativa. Ritmo conversacional.',
+    muscles: [
+      { slug: 'quadriceps', role: MuscleRole.PRIMARY },
+      { slug: 'calves', role: MuscleRole.SECONDARY },
+    ],
+  },
 ];
 
 async function main(): Promise<void> {

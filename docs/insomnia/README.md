@@ -1,6 +1,6 @@
 # Collection do Insomnia
 
-Importe `opengym-insomnia.json` no Insomnia usando **Import > File** e selecione o ambiente da collection. A collection contém todas as 35 operações do OpenAPI da API. O endereço padrão é `http://localhost:3000/v1`; altere `base_url` se necessário. Para iniciar a API e o banco, siga o README na raiz do projeto.
+Importe `opengym-insomnia.json` no Insomnia usando **Import > File** e selecione o ambiente da collection. A collection contém todas as 35 operações do OpenAPI da API. O endereço padrão é `http://localhost:4000/v1`; altere `base_url` se necessário. Para iniciar a API e o banco, siga o README na raiz do projeto.
 
 ## Autenticação
 
@@ -13,6 +13,7 @@ Importe `opengym-insomnia.json` no Insomnia usando **Import > File** e selecione
 - **Vínculo:** autenticado como personal, crie um convite e copie o ID e o token retornados para `invitation_id` e `invitation_token`. Autentique-se como aluno e aceite o convite. Use o ID do aluno em `student_id` e volte ao token do personal para consultar ou criar rotinas para ele. O token do convite é exibido apenas na criação.
 - **Exercícios e mídia:** liste os exercícios ou crie um exercício privado e copie seu ID para `exercise_id`. Para enviar mídia, selecione um arquivo no campo `file` da requisição multipart e copie o ID retornado para `media_id`.
 - **Rotinas e treinos:** crie uma rotina usando um `exercise_id` acessível, copie o ID para `routine_id` e ative-a. Liste os treinos disponíveis como aluno e copie o ID do treino para `workout_id`. Ao substituir uma rotina, ajuste `baseRevision` no corpo para a revisão atual; ao enviar uma sessão, ajuste `routineRevision` para a revisão do pacote offline. Confira os demais dados do corpo conforme o plano retornado.
+- **Corrida (prescrição):** no body da rotina use `"modality": "RUNNING"`, `"runType": "INTERVAL"` (ou `EASY`/`TEMPO`/`LONG`/…) e `segments` em vez de `exercises`. Intervalados usam `role: "REPEAT_GROUP"` com `repeatCount` e `children`. Pace é em segundos/km. O seed inclui os exercícios globais `Corrida` e `Trote` (`DISTANCE`); a prescrição RUNNING não precisa referenciá-los.
 - **Sessão offline:** os UUIDs de sessão, exercício e série estão no ambiente. Reenvie o mesmo corpo para testar idempotência; para uma nova sessão, gere novos UUIDs. Alterar o corpo mantendo o mesmo ID provoca conflito.
 - **Compartilhamento:** crie um link e copie seu ID e token para `share_link_id` e `share_token`. O token é retornado somente na criação. A consulta pública não exige autenticação.
 

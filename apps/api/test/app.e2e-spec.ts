@@ -17,7 +17,7 @@ const VALID_PNG = Buffer.from([
   0x42, 0x60, 0x82,
 ]);
 
-describe('Open Gym Backend MVP (e2e)', () => {
+describe('Movy Backend MVP (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   const uploadTestDir = path.resolve(__dirname, '..', 'tmp-test-uploads');
@@ -1641,5 +1641,276 @@ describe('Open Gym Backend MVP (e2e)', () => {
       .delete(`/v1/me/device-tokens/${device.body.id}`)
       .set('Authorization', `Bearer ${trainer.accessToken}`)
       .expect(200);
+  });
+
+  it('Test 13: Running workout — create, upsert, copy with segments', async () => {
+    const trainer = await registerUser('Run Coach', 'run-coach', ['PERSONAL']);
+    const student = await registerUser('Runner', 'runner', ['TRAINEE']);
+
+    const inv = await request(app.getHttpServer())
+      .post('/v1/invitations')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({})
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/v1/invitations/accept')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ token: inv.body.token })
+      .expect(200);
+
+    const created = await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/routines`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({
+        name: 'Plano Corrida VO2',
+        workouts: [
+          {
+            name: 'VO2 5x1000',
+            position: 1,
+            modality: 'RUNNING',
+            runType: 'INTERVAL',
+            scheduledWeekday: 'TUESDAY',
+            exercises: [],
+            segments: [
+              {
+                position: 1,
+                role: 'WARMUP',
+                targetDurationSeconds: 600,
+                targetPaceSecPerKmMin: 330,
+                targetPaceSecPerKmMax: 360,
+              },
+              {
+                position: 2,
+                role: 'REPEAT_GROUP',
+                repeatCount: 5,
+                children: [
+                  {
+                    position: 1,
+                    role: 'WORK',
+                    targetDistanceMeters: 1000,
+                    targetPaceSecPerKmMin: 230,
+                    targetPaceSecPerKmMax: 240,
+                  },
+                  {
+                    position: 2,
+                    role: 'RECOVERY',
+                    targetDurationSeconds: 120,
+                  },
+                ],
+              },
+              {
+                position: 3,
+                role: 'COOLDOWN',
+                targetDurationSeconds: 600,
+              },
+            ],
+          },
+          {
+            name: 'Easy 8k',
+            position: 2,
+            modality: 'RUNNING',
+            runType: 'EASY',
+            scheduledDate: '2026-12-20',
+            exercises: [],
+            segments: [
+              {
+                position: 1,
+                role: 'WORK',
+                targetDistanceMeters: 8000,
+                targetPaceSecPerKmMin: 330,
+                targetPaceSecPerKmMax: 360,
+                notes: 'Ritmo conversacional',
+              },
+            ],
+          },
+        ],
+      })
+      .expect(201);
+
+    expect(created.body.workouts).toHaveLength(2);
+    expect(created.body.workouts[0].modality).toBe('RUNNING');
+    expect(created.body.workouts[0].runType).toBe('INTERVAL');
+    expect(created.body.workouts[0].exercises).toEqual([]);
+    expect(created.body.workouts[0].segments).toHaveLength(3);
+    expect(created.body.workouts[0].segments[1].role).toBe('REPEAT_GROUP');
+    expect(created.body.workouts[0].segments[1].repeatCount).toBe(5);
+    expect(created.body.workouts[0].segments[1].children).toHaveLength(2);
+    expect(created.body.workouts[0].segments[1].children[0].targetDistanceMeters).toBe(1000);
+    expect(created.body.workouts[0].scheduledWeekday).toBe('TUESDAY');
+    expect(created.body.workouts[1].scheduledDate).toBe('2026-12-20');
+
+    const routineId = created.body.id as string;
+    const intervalWorkoutId = created.body.workouts[0].id as string;
+    const warmupId = created.body.workouts[0].segments[0].id as string;
+    const groupId = created.body.workouts[0].segments[1].id as string;
+    const workChildId = created.body.workouts[0].segments[1].children[0].id as string;
+    const recoveryChildId = created.body.workouts[0].segments[1].children[1].id as string;
+    const cooldownId = created.body.workouts[0].segments[2].id as string;
+    const easyWorkoutId = created.body.workouts[1].id as string;
+    const easySegmentId = created.body.workouts[1].segments[0].id as string;
+
+    const updated = await request(app.getHttpServer())
+      .put(`/v1/routines/${routineId}`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({
+        baseRevision: 1,
+        name: 'Plano Corrida VO2 editado',
+        workouts: [
+          {
+            id: intervalWorkoutId,
+            name: 'VO2 5x1000 editado',
+            position: 1,
+            modality: 'RUNNING',
+            runType: 'INTERVAL',
+            scheduledWeekday: 'WEDNESDAY',
+            exercises: [],
+            segments: [
+              {
+                id: warmupId,
+                position: 1,
+                role: 'WARMUP',
+                targetDurationSeconds: 720,
+                targetPaceSecPerKmMin: 330,
+                targetPaceSecPerKmMax: 360,
+              },
+              {
+                id: groupId,
+                position: 2,
+                role: 'REPEAT_GROUP',
+                repeatCount: 6,
+                children: [
+                  {
+                    id: workChildId,
+                    position: 1,
+                    role: 'WORK',
+                    targetDistanceMeters: 1000,
+                    targetPaceSecPerKmMin: 225,
+                    targetPaceSecPerKmMax: 235,
+                  },
+                  {
+                    id: recoveryChildId,
+                    position: 2,
+                    role: 'RECOVERY',
+                    targetDurationSeconds: 90,
+                  },
+                ],
+              },
+              {
+                id: cooldownId,
+                position: 3,
+                role: 'COOLDOWN',
+                targetDurationSeconds: 600,
+              },
+            ],
+          },
+          {
+            id: easyWorkoutId,
+            name: 'Easy 8k',
+            position: 2,
+            modality: 'RUNNING',
+            runType: 'EASY',
+            scheduledDate: '2026-12-21',
+            exercises: [],
+            segments: [
+              {
+                id: easySegmentId,
+                position: 1,
+                role: 'WORK',
+                targetDistanceMeters: 8000,
+                targetPaceSecPerKmMin: 330,
+                targetPaceSecPerKmMax: 360,
+              },
+            ],
+          },
+        ],
+      })
+      .expect(200);
+
+    expect(updated.body.revision).toBe(2);
+    expect(updated.body.workouts[0].id).toBe(intervalWorkoutId);
+    expect(updated.body.workouts[0].segments[1].id).toBe(groupId);
+    expect(updated.body.workouts[0].segments[1].repeatCount).toBe(6);
+    expect(updated.body.workouts[0].segments[1].children[0].id).toBe(workChildId);
+    expect(updated.body.workouts[0].segments[1].children[0].targetPaceSecPerKmMin).toBe(225);
+    expect(updated.body.workouts[0].scheduledWeekday).toBe('WEDNESDAY');
+    expect(updated.body.workouts[1].scheduledDate).toBe('2026-12-21');
+
+    const copied = await request(app.getHttpServer())
+      .post(`/v1/routines/${routineId}/copy`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({ asTemplate: true, name: 'Modelo Corrida' })
+      .expect(201);
+
+    expect(copied.body.kind).toBe('TEMPLATE');
+    expect(copied.body.workouts[0].id).not.toBe(intervalWorkoutId);
+    expect(copied.body.workouts[0].modality).toBe('RUNNING');
+    expect(copied.body.workouts[0].segments).toHaveLength(3);
+    expect(copied.body.workouts[0].segments[1].children).toHaveLength(2);
+    expect(copied.body.workouts[0].segments[1].repeatCount).toBe(6);
+
+    await request(app.getHttpServer())
+      .post(`/v1/routines/${routineId}/activate`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+
+    const available = await request(app.getHttpServer())
+      .get('/v1/me/workouts')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+
+    const intervalItem = available.body.items.find((w: { id: string }) => w.id === intervalWorkoutId);
+    expect(intervalItem).toBeDefined();
+    expect(intervalItem.modality).toBe('RUNNING');
+    expect(intervalItem.runType).toBe('INTERVAL');
+    expect(intervalItem.scheduledWeekday).toBe('WEDNESDAY');
+    expect(intervalItem.exerciseCount).toBe(0);
+    expect(intervalItem.segmentCount).toBe(3);
+
+    const offline = await request(app.getHttpServer())
+      .get(`/v1/me/workouts/${intervalWorkoutId}/offline-package`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+
+    expect(offline.body.workout.modality).toBe('RUNNING');
+    expect(offline.body.workout.scheduledWeekday).toBe('WEDNESDAY');
+    expect(offline.body.workout.segments).toHaveLength(3);
+    expect(offline.body.workout.segments[1].children[0].targetDistanceMeters).toBe(1000);
+
+    await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/routines`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({
+        name: 'Corrida inválida',
+        workouts: [
+          {
+            name: 'Sem runType',
+            position: 1,
+            modality: 'RUNNING',
+            exercises: [],
+            segments: [{ position: 1, role: 'WORK', targetDistanceMeters: 5000 }],
+          },
+        ],
+      })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/routines`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({
+        name: 'Corrida inválida agenda',
+        workouts: [
+          {
+            name: 'Com data e dia',
+            position: 1,
+            modality: 'RUNNING',
+            runType: 'EASY',
+            scheduledDate: '2026-12-22',
+            scheduledWeekday: 'THURSDAY',
+            exercises: [],
+            segments: [{ position: 1, role: 'WORK', targetDistanceMeters: 5000 }],
+          },
+        ],
+      })
+      .expect(400);
   });
 });

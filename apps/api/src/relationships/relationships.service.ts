@@ -9,6 +9,7 @@ import type { CursorPaginationQueryDto } from '../common/pagination/pagination-q
 import type { EnvConfig } from '../config/env.schema';
 import { PrismaService } from '../database/prisma.service';
 import { EMAIL_PROVIDER, type EmailProvider } from '../email/email.types';
+import { MediaService } from '../media/media.service';
 import type {
   AcceptInvitationDto,
   CreateInvitationDto,
@@ -22,6 +23,12 @@ interface LinkCursor {
   id: string;
 }
 
+const avatarMediaSelect = {
+  id: true,
+  mimeType: true,
+  status: true,
+} as const;
+
 @Injectable()
 export class RelationshipsService {
   private readonly defaultInvitationTtlHours: number;
@@ -30,6 +37,7 @@ export class RelationshipsService {
     private readonly prisma: PrismaService,
     configService: ConfigService<EnvConfig, true>,
     @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
+    private readonly mediaService: MediaService,
   ) {
     this.defaultInvitationTtlHours = configService.get('INVITATION_TTL_HOURS', { infer: true });
   }
@@ -83,6 +91,7 @@ export class RelationshipsService {
           select: {
             id: true,
             name: true,
+            avatarMedia: { select: avatarMediaSelect },
           },
         },
       },
@@ -102,6 +111,7 @@ export class RelationshipsService {
           acceptedAt: l.acceptedAt.toISOString(),
           lastWorkoutAt: lastWorkoutAt?.toISOString() ?? null,
           daysSinceLastWorkout: lastWorkoutAt ? daysSinceUtc(lastWorkoutAt, now) : null,
+          avatar: this.mediaService.buildAvatarView(this.activeAvatar(l.student.avatarMedia)),
         };
       }),
       limit,
@@ -415,6 +425,7 @@ export class RelationshipsService {
             select: {
               id: true,
               name: true,
+              avatarMedia: { select: avatarMediaSelect },
             },
           },
         },
@@ -430,6 +441,7 @@ export class RelationshipsService {
       trainer: {
         id: link.trainer.id,
         name: link.trainer.name,
+        avatar: this.mediaService.buildAvatarView(this.activeAvatar(link.trainer.avatarMedia)),
       },
     };
   }
@@ -448,6 +460,7 @@ export class RelationshipsService {
           select: {
             id: true,
             name: true,
+            avatarMedia: { select: avatarMediaSelect },
           },
         },
       },
@@ -459,6 +472,7 @@ export class RelationshipsService {
         trainerId: link.trainer.id,
         name: link.trainer.name,
         acceptedAt: link.acceptedAt.toISOString(),
+        avatar: this.mediaService.buildAvatarView(this.activeAvatar(link.trainer.avatarMedia)),
       })),
     };
   }
@@ -512,6 +526,7 @@ export class RelationshipsService {
           select: {
             id: true,
             name: true,
+            avatarMedia: { select: avatarMediaSelect },
           },
         },
       },
@@ -531,7 +546,17 @@ export class RelationshipsService {
       linkedAt: link.acceptedAt.toISOString(),
       lastWorkoutAt: lastWorkoutAt?.toISOString() ?? null,
       daysSinceLastWorkout: lastWorkoutAt ? daysSinceUtc(lastWorkoutAt) : null,
+      avatar: this.mediaService.buildAvatarView(this.activeAvatar(link.student.avatarMedia)),
     };
+  }
+
+  private activeAvatar(
+    media: { id: string; mimeType: string; status: string } | null | undefined,
+  ): { id: string; mimeType: string } | null {
+    if (!media || media.status !== 'ACTIVE') {
+      return null;
+    }
+    return { id: media.id, mimeType: media.mimeType };
   }
 
   private async getLastWorkoutAtByTraineeIds(

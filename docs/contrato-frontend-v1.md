@@ -1,10 +1,10 @@
-# Contrato de Dados — Open Gym API v1
+# Contrato de Dados — Movy API v1
 
 **Status:** rascunho inicial para alinhamento com o frontend  
 **Versão do contrato:** 1.0-draft  
 **Data:** 2026-12-07  
 **Fonte:** código atual de `apps/api` (NestJS + Prisma) e `packages/domain`  
-**Documentação interativa:** `http://localhost:3000/v1/docs`  
+**Documentação interativa:** `http://localhost:4000/v1/docs`  
 **Coleção Insomnia:** `docs/insomnia/opengym-insomnia.json`
 
 > Este documento descreve o formato real das requisições e respostas do backend atual.  
@@ -15,7 +15,7 @@
 
 ## TL;DR para o dev frontend
 
-- **Base:** `http://localhost:3000/v1`.
+- **Base:** `http://localhost:4000/v1`.
 - **Auth em desenvolvimento:** o backend está com `AUTH_DISABLED=true`; **nenhuma rota exige `Authorization`**. Sem header adicional, a API usa um usuário dev com os dois papéis (`PERSONAL` + `TRAINEE`). Para simular outro usuário, envie `X-Dev-User-Id: <uuid>`.
 - **Auth em produção:** quando `AUTH_DISABLED=false`, todas as rotas protegidas exigem `Authorization: Bearer <accessToken>`.
 - **Fluxo completo de auth (para quando for reativado):** access token de 15 min + refresh rotativo. Guarde **os dois** tokens; o refresh antigo morre a cada rotação.
@@ -36,7 +36,7 @@
 
 | Item | Valor |
 |---|---|
-| Base URL local | `http://localhost:3000/v1` |
+| Base URL local | `http://localhost:4000/v1` |
 | Versionamento | prefixo de path `/v1` |
 | Formato | JSON (`application/json`), exceto upload e download de mídia |
 | Autenticação | desativada em dev (`AUTH_DISABLED=true`); Bearer quando reativada |
@@ -231,7 +231,13 @@ type UserRole = 'PERSONAL' | 'TRAINEE';
 
 type UserStatus = 'ACTIVE' | 'DISABLED';          // DISABLED não é exposto no MVP
 
-type ExerciseType = 'REPS' | 'TIME' | 'BODYWEIGHT';
+type ExerciseType = 'REPS' | 'TIME' | 'BODYWEIGHT' | 'DISTANCE';
+
+type WorkoutModality = 'STRENGTH' | 'RUNNING';
+
+type RunWorkoutType = 'EASY' | 'TEMPO' | 'INTERVAL' | 'LONG' | 'RECOVERY' | 'CUSTOM';
+
+type WorkoutSegmentRole = 'WARMUP' | 'WORK' | 'RECOVERY' | 'COOLDOWN' | 'REPEAT_GROUP';
 
 type ExerciseStatus = 'ACTIVE' | 'ARCHIVED';      // ARCHIVED ainda não é produzido pela API
 
@@ -464,11 +470,27 @@ interface RoutineExerciseView {
   plannedSets: PlannedSetView[];
 }
 
+interface WorkoutSegmentView {
+  id: string;
+  position: number;
+  role: WorkoutSegmentRole;
+  repeatCount: number | null;
+  targetDistanceMeters: number | null;
+  targetDurationSeconds: number | null;
+  targetPaceSecPerKmMin: number | null;
+  targetPaceSecPerKmMax: number | null;
+  notes: string | null;
+  children: WorkoutSegmentView[];
+}
+
 interface RoutineWorkoutView {
   id: string;
   name: string;
   position: number;
+  modality: WorkoutModality;
+  runType: RunWorkoutType | null;
   exercises: RoutineExerciseView[];
+  segments: WorkoutSegmentView[];
 }
 
 interface RoutineDetail {
@@ -486,6 +508,8 @@ interface RoutineDetail {
 ```
 
 > `RoutineDetail` não traz músculos, mídia, nome do autor nem nome do aluno. Para a tela de execução, use o **offline package**, que traz o exercício mais completo.
+>
+> Treinos `RUNNING` usam `segments` (com `REPEAT_GROUP` aninhando folhas). Treinos `STRENGTH` usam `exercises`/`plannedSets` como antes. Execução de corrida (Strava) fica fora desta versão — a API só prescreve.
 
 ### 3.5 Execução e sessões
 
@@ -494,11 +518,14 @@ interface AvailableWorkoutItem {
   id: string;
   name: string;
   position: number;
+  modality: WorkoutModality;
+  runType: RunWorkoutType | null;
   routineId: string;
   routineName: string;
   routineRevision: number;
   authorId: string;
   exerciseCount: number;
+  segmentCount: number; // segmentos raiz
 }
 
 interface ExerciseLastLoad {
@@ -517,6 +544,9 @@ interface OfflinePackage {
     id: string;
     name: string;
     position: number;
+    modality: WorkoutModality;
+    runType: RunWorkoutType | null;
+    segments: WorkoutSegmentView[];
     exercises: Array<{
       id: string;             // id do item "workout_exercise"
       exerciseId: string;
@@ -642,6 +672,8 @@ interface PublicRoutine {
   workouts: Array<{
     name: string;
     position: number;
+    modality: WorkoutModality;
+    runType: RunWorkoutType | null;
     exercises: Array<{
       name: string;
       category: string;
@@ -656,6 +688,17 @@ interface PublicRoutine {
         targetSeconds: number | null;
         targetLoadKg: number | null;
       }>;
+    }>;
+    segments: Array<{
+      position: number;
+      role: WorkoutSegmentRole;
+      repeatCount: number | null;
+      targetDistanceMeters: number | null;
+      targetDurationSeconds: number | null;
+      targetPaceSecPerKmMin: number | null;
+      targetPaceSecPerKmMax: number | null;
+      notes: string | null;
+      children: Array</* mesma forma, sem nested REPEAT_GROUP */ any>;
     }>;
   }>;
 }
@@ -826,7 +869,24 @@ Body opcional. Se `refreshToken` for omitido, revoga **todas** as sessões ativa
 
 #### `GET /me` — Bearer
 
-**Resposta 200:** `UserProfile`.
+**Resposta 200:** `UserProfile` (inclui `avatar: ProfileAvatarView | null`).
+
+#### `PUT /me/avatar` — Bearer
+
+Cria ou substitui a foto de perfil do usuário autenticado (aluno ou personal).
+
+Dois formatos aceitos (não misturar):
+
+1. `multipart/form-data` com campo `file` (JPEG, PNG ou WEBP).
+2. `application/json` `{ "mediaId": "<uuid>" }` apontando para mídia própria já enviada via `POST /media` (ou blob upload).
+
+**Resposta 200:** `UserProfile` atualizado.
+
+Ao substituir, a mídia anterior com `source=profile_avatar` é soft-deletada.
+
+#### `DELETE /me/avatar` — Bearer
+
+Remove a foto de perfil. **Resposta 200:** `UserProfile` com `avatar: null`.
 
 #### `DELETE /me` — Bearer
 
@@ -1192,6 +1252,63 @@ Cria rotina em que autor e aluno são o próprio usuário.
 - `name`: 2–150.
 - `workouts`: opcional na criação; pode ser `[]`.
 - A rotina nasce com `status: "DRAFT"` e `revision: 1`.
+- `modality` default `STRENGTH`. Em `RUNNING`, envie `runType`, `exercises: []` e `segments` não vazio.
+
+Exemplo de treino de corrida intervalado no mesmo payload:
+
+```json
+{
+  "name": "Plano Corrida VO2",
+  "workouts": [
+    {
+      "name": "VO2 5x1000",
+      "position": 1,
+      "modality": "RUNNING",
+      "runType": "INTERVAL",
+      "exercises": [],
+      "segments": [
+        {
+          "position": 1,
+          "role": "WARMUP",
+          "targetDurationSeconds": 600,
+          "targetPaceSecPerKmMin": 330,
+          "targetPaceSecPerKmMax": 360
+        },
+        {
+          "position": 2,
+          "role": "REPEAT_GROUP",
+          "repeatCount": 5,
+          "children": [
+            {
+              "position": 1,
+              "role": "WORK",
+              "targetDistanceMeters": 1000,
+              "targetPaceSecPerKmMin": 230,
+              "targetPaceSecPerKmMax": 240
+            },
+            {
+              "position": 2,
+              "role": "RECOVERY",
+              "targetDurationSeconds": 120
+            }
+          ]
+        },
+        {
+          "position": 3,
+          "role": "COOLDOWN",
+          "targetDurationSeconds": 600
+        }
+      ]
+    }
+  ]
+}
+```
+
+Regras de segmentos:
+
+- Folhas (`WARMUP|WORK|RECOVERY|COOLDOWN`): sem `children`; pelo menos um alvo (distância, duração, pace) ou `notes`.
+- `REPEAT_GROUP`: `repeatCount ≥ 2`, sem métricas próprias, ≥1 filho folha; sem grupo dentro de grupo.
+- Pace em **segundos por km** (ex.: 4:00/km → `240`).
 
 **Resposta 201:** `RoutineDetail`.
 
@@ -1238,6 +1355,7 @@ Faz **upsert** do plano com controle de concorrência otimista (não apaga o gra
       "id": "uuid-do-workout-existente",
       "name": "Treino A",
       "position": 1,
+      "modality": "STRENGTH",
       "exercises": [
         {
           "id": "uuid-do-workout-exercise",
@@ -1255,7 +1373,8 @@ Faz **upsert** do plano com controle de concorrência otimista (não apaga o gra
             }
           ]
         }
-      ]
+      ],
+      "segments": []
     }
   ]
 }
@@ -1265,9 +1384,11 @@ Regras:
 
 - `baseRevision` deve ser a revisão atual conhecida pelo cliente.
 - `workouts` é obrigatório (pode ser `[]`, o que remove todos os treinos).
-- Envie `id` de workout / workout-exercise / planned-set existentes para preservar FKs de sessões.
+- Envie `id` de workout / workout-exercise / planned-set / **segment** existentes para preservar identidade entre revisões.
+- Em `RUNNING`, preserve também `id` dos `children` dentro de `REPEAT_GROUP`.
 - Se `id` for omitido, o backend tenta preservar pelo mesmo `position`.
 - Nós omitidos do payload são removidos; nós novos são criados.
+- Trocar `modality` de um workout limpa o grafo da modalidade anterior (exercícios ↔ segmentos).
 - `revision` incrementa em 1.
 
 **Resposta 200:** `RoutineDetail` atualizado.
@@ -1568,6 +1689,14 @@ Idempotente para link já revogado. `404 NOT_FOUND` se não pertence à rotina/u
 9. Personal acompanha via `GET /students/{id}/workout-sessions`.
 10. Qualquer lado encerra com `DELETE /students/{id}/link`.
 
+### 5.2.1 Montar treino de corrida
+
+1. Personal (ou aluno solo) cria/edita rotina com `modality: "RUNNING"`, `runType` e `segments`.
+2. Intervalados: um nó `REPEAT_GROUP` com `repeatCount` e filhos `WORK`/`RECOVERY`.
+3. Ativar a rotina; o aluno vê o treino em `GET /me/workouts` (`segmentCount` > 0).
+4. `GET /me/workouts/{id}/offline-package` devolve a árvore de segmentos para exibição offline.
+5. **Ainda não há** `POST /me/workout-sessions` para registrar pace/distância de corrida nem sync Strava — só a prescrição.
+
 ### 5.3 Convite e vínculo — regras de UI
 
 - O token do convite é **single-use** e exibido uma única vez.
@@ -1686,7 +1815,7 @@ As lacunas abaixo **não impedem começar o frontend**, mas precisam de decisão
 13. **`plannedSetId` de outro treino:** corrigir validação de escopo.
 14. **Erros por campo:** evoluir `details.issues` para incluir chave do campo.
 15. **Unidade de carga:** hoje só kg; decidir se haverá preferência lb.
-16. **RPE/RIR, notas por série, distância/tempo:** não existem no contrato atual.
+16. **RPE/RIR e execução de corrida (pace/distância realizados, Strava):** não existem no contrato atual. Prescrição de corrida (`modality: RUNNING` + `segments` com distância/tempo/pace) já está coberta; notas por série existem em `SessionSet.notes`.
 17. **Cadastro como PERSONAL:** decidir se precisa de verificação/aprovação.
 
 ---

@@ -55,6 +55,8 @@ Preço da Movy, diferenciais e demanda de anamnese/cobrança continuam **hipóte
 | Wearables / Apple Saúde | Ausente | Sim |
 | Chat bidirecional | Ausente (só feedback one-way) | Sim |
 | Upload de vídeo próprio | Parcial (MP4 existe; falta ciclo de vida/produção) | Sim** |
+| Prescrição de corrida (segmentos, pace, intervalados) | **Entregue (2026-12-08)** | Sim (feita) |
+| Execução de corrida / Strava | Ausente (próximo ciclo) | Sim |
 
 \*pode bastar serviço/DTO.  
 \*\*storage externo e limites de vídeo longos.
@@ -429,8 +431,20 @@ HealthMetricSample {
 | 14 | Device tokens + outbox + push noop/FCM | 4 | Sim |
 | 15 | Chat threads/messages | 4 | Sim |
 | 16 | Health metrics batch + leitura por sessão | 4 | Sim |
+| 17 | Prescrição de corrida (`WorkoutModality` + `WorkoutSegment`) | Entregue | Sim |
+| 18 | Execução de corrida + sync Strava | Próximo ciclo | Sim |
 
 \*DTO/serviço; campos opcionais se necessário.
+
+### 11.1 Entrega: prescrição de corrida (2026-12-08)
+
+Implementado conforme [`decisions/0002-running-workout-segments.md`](./decisions/0002-running-workout-segments.md):
+
+- Enums `WorkoutModality`, `RunWorkoutType`, `WorkoutSegmentRole`; `ExerciseType.DISTANCE`.
+- Modelo `WorkoutSegment` (árvore com `REPEAT_GROUP`).
+- Create/upsert/copy/activate/share/offline-package leem e persistem segmentos.
+- Seed `Corrida` / `Trote`.
+- Fora deste PR: submit de sessão RUNNING, GPS, Strava.
 
 ---
 

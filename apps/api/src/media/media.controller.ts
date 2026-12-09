@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Req,
   Res,
   StreamableFile,
   UploadedFile,
@@ -25,9 +26,14 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import type { Response } from 'express';
+import type { HandleUploadBody } from '@vercel/blob/client';
+import type { Request, Response } from 'express';
 import { type AuthUser, CurrentUser, Public } from '../common/auth/decorators';
-import { PublicMediaQueryDto, UploadMediaMetadataDto } from './dto/media.dto';
+import {
+  CreateBlobUploadSessionDto,
+  PublicMediaQueryDto,
+  UploadMediaMetadataDto,
+} from './dto/media.dto';
 import { MediaService } from './media.service';
 
 @ApiTags('Media')
@@ -51,7 +57,10 @@ export class MediaController {
       },
     },
   })
-  @ApiOperation({ summary: 'Upload an exercise image or video via multipart/form-data' })
+  @ApiOperation({
+    summary:
+      'Upload an exercise image or video via multipart/form-data (Vercel body limit ~4.5MB; use upload-session for larger files)',
+  })
   @ApiResponse({ status: 201, description: 'Media uploaded and metadata saved' })
   @ApiResponse({ status: 400, description: 'Invalid file type or metadata' })
   @ApiResponse({ status: 413, description: 'File exceeds upload size limit' })
@@ -61,6 +70,43 @@ export class MediaController {
     @Body() metadata: UploadMediaMetadataDto,
   ) {
     return this.mediaService.uploadMedia(user.id, file, metadata);
+  }
+
+  @Post('media/upload-session')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Create a Vercel Blob client-upload session for large media (bypass Function 4.5MB body limit)',
+  })
+  @ApiResponse({ status: 201, description: 'Upload session created' })
+  createUploadSession(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateBlobUploadSessionDto,
+  ) {
+    return this.mediaService.createBlobUploadSession(user.id, dto);
+  }
+
+  @Public()
+  @Post('media/blob-upload')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Vercel Blob client-upload token endpoint and completion webhook (Bearer required for token generation)',
+  })
+  @ApiResponse({ status: 200, description: 'Upload token or completion ack' })
+  blobUpload(
+    @Req() req: Request,
+    @Headers('authorization') authorization: string | undefined,
+    @Body() body: HandleUploadBody,
+  ) {
+    const proto = (req.headers['x-forwarded-proto'] as string | undefined) ?? req.protocol;
+    const host = req.get('host') ?? 'localhost';
+    const requestUrl = `${proto}://${host}${req.originalUrl}`;
+    return this.mediaService.handleBlobClientUpload({
+      body,
+      requestUrl,
+      authorizationHeader: authorization,
+    });
   }
 
   @Get('me/media')

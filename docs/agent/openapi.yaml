@@ -1,0 +1,2528 @@
+# Movy API OpenAPI 3.0 — pacote agente
+# Gerado por scripts/build-agent-openapi.mjs a partir de apps/api/openapi.json
+openapi: 3.0.3
+info:
+  title: Movy API
+  description: "OpenAPI Spec da Movy API v1 para agentes e clientes.\n\nBase path: `/v1`.\nDev (`AUTH_DISABLED=true`): não exige Bearer; use header `X-Dev-User-Id` para impersonar usuário.\nProd: `Authorization: Bearer <accessToken>`.\n\nTreinos de corrida: `Workout.modality=RUNNING` + `runType` + `segments` (prescrição).\nExecução de corrida / Strava ainda não existe.\n\nSchemas de request vêm do Nest (DTOs). Schemas `*View` / `RoutineDetail` / `OfflinePackage`\nforam adicionados para respostas e uso por agentes.\n\nFontes: docs/agent/movy-api-especialista.md, docs/contrato-frontend-v1.md"
+  version: 1.0.0
+servers:
+  - url: "http://localhost:4000"
+    description: API local (PORT=4000)
+tags:
+  - name: Health
+  - name: Auth
+  - name: Users
+  - name: Relationships
+  - name: Exercises
+  - name: Media
+  - name: Routines
+  - name: Workout Sessions
+  - name: History
+  - name: Sharing
+  - name: Chat
+  - name: Health Metrics
+  - name: Notifications
+paths:
+  /v1/me/device-tokens:
+    post:
+      operationId: NotificationsController_upsertDeviceToken
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertDeviceTokenDto"
+      responses:
+        201:
+          description: Device token upserted
+      security:
+        - bearer: []
+      summary: Register or refresh a device push token
+      tags:
+        - Notifications
+  /v1/me/device-tokens/{id}:
+    delete:
+      operationId: NotificationsController_revokeDeviceToken
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Device token revoked
+      security:
+        - bearer: []
+      summary: Revoke a device push token
+      tags:
+        - Notifications
+  /v1/health:
+    get:
+      operationId: HealthController_liveness
+      parameters: []
+      responses:
+        200:
+          description: Service is running
+      summary: Liveness check
+      tags:
+        - Health
+  /v1/health/ready:
+    get:
+      operationId: HealthController_readiness
+      parameters: []
+      responses:
+        200:
+          description: Service and database are ready
+        503:
+          description: Database unavailable
+      summary: Readiness check including PostgreSQL connectivity
+      tags:
+        - Health
+  /v1/auth/register:
+    post:
+      operationId: AuthController_register
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterDto"
+      responses:
+        201:
+          description: Account created and tokens issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokensResponse"
+        409:
+          description: Email already in use
+      summary: Create account and select initial roles
+      tags:
+        - Auth
+  /v1/auth/login:
+    post:
+      operationId: AuthController_login
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginDto"
+      responses:
+        200:
+          description: Authenticated successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokensResponse"
+        401:
+          description: Invalid credentials
+      summary: Authenticate with email/password and issue session
+      tags:
+        - Auth
+  /v1/auth/refresh:
+    post:
+      operationId: AuthController_refresh
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshDto"
+      responses:
+        200:
+          description: Session rotated
+        401:
+          description: "Invalid, expired, or reused refresh token"
+      summary: Rotate refresh session and issue fresh access token
+      tags:
+        - Auth
+  /v1/auth/logout:
+    post:
+      operationId: AuthController_logout
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LogoutDto"
+      responses:
+        200:
+          description: Logged out successfully
+      security:
+        - bearer: []
+      summary: Revoke current or all refresh sessions for authenticated user
+      tags:
+        - Auth
+  /v1/me:
+    get:
+      operationId: UsersController_getMe
+      parameters: []
+      responses:
+        200:
+          description: Authenticated user profile
+      security:
+        - bearer: []
+      summary: Get authenticated user profile and roles
+      tags:
+        - Users
+    delete:
+      operationId: UsersController_deleteMe
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeleteAccountDto"
+      responses:
+        200:
+          description: Account disabled and anonymized
+        400:
+          description: confirmEmail mismatch
+      security:
+        - bearer: []
+      summary: "Soft-delete authenticated account after email confirmation"
+      tags:
+        - Users
+  /v1/me/trainers:
+    get:
+      operationId: RelationshipsController_listMyTrainers
+      parameters: []
+      responses:
+        200:
+          description: Active trainer links for the current user
+      security:
+        - bearer: []
+      summary: List active trainers linked to the authenticated student
+      tags:
+        - Relationships
+  /v1/students:
+    get:
+      operationId: RelationshipsController_listStudents
+      parameters:
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: cursor
+          required: false
+          in: query
+          description: Opaque pagination cursor
+          schema:
+            type: string
+      responses:
+        200:
+          description: Paginated active students and pending invitations
+      security:
+        - bearer: []
+      summary: List active linked students and pending invitations
+      tags:
+        - Relationships
+  /v1/invitations:
+    post:
+      operationId: RelationshipsController_createInvitation
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateInvitationDto"
+      responses:
+        201:
+          description: Invitation created
+      security:
+        - bearer: []
+      summary: "Create single-use student invitation and return token once"
+      tags:
+        - Relationships
+  /v1/invitations/accept:
+    post:
+      operationId: RelationshipsController_acceptInvitation
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcceptInvitationDto"
+      responses:
+        200:
+          description: Invitation accepted and link created
+        409:
+          description: "Invitation expired, revoked, already used, or already linked"
+      security:
+        - bearer: []
+      summary: "Accept invitation token and create active trainer-student link"
+      tags:
+        - Relationships
+  /v1/invitations/{id}/resend:
+    post:
+      operationId: RelationshipsController_resendInvitation
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResendInvitationDto"
+      responses:
+        200:
+          description: Invitation resent with a new token
+        409:
+          description: "Invitation expired, revoked, or already used"
+      security:
+        - bearer: []
+      summary: "Rotate invitation token and resend e-mail (failure does not remove invitation)"
+      tags:
+        - Relationships
+  /v1/invitations/{id}:
+    delete:
+      operationId: RelationshipsController_revokeInvitation
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Invitation revoked
+      security:
+        - bearer: []
+      summary: Revoke a pending invitation created by the trainer
+      tags:
+        - Relationships
+  /v1/students/{id}:
+    get:
+      operationId: RelationshipsController_getStudent
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Minimal student summary
+        404:
+          description: Student not found or link inactive
+      security:
+        - bearer: []
+      summary: Get minimal profile of an actively linked student
+      tags:
+        - Relationships
+  /v1/students/{id}/link:
+    delete:
+      operationId: RelationshipsController_endLink
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Link ended
+      security:
+        - bearer: []
+      summary: "End active trainer-student link (trainer or student)"
+      tags:
+        - Relationships
+  /v1/exercises:
+    get:
+      operationId: ExercisesController_list
+      parameters:
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: cursor
+          required: false
+          in: query
+          description: Opaque pagination cursor
+          schema:
+            type: string
+        - name: q
+          required: false
+          in: query
+          description: Search by name or instructions
+          schema:
+            type: string
+        - name: category
+          required: false
+          in: query
+          description: Filter by category
+          schema:
+            type: string
+        - name: exerciseType
+          required: false
+          in: query
+          schema:
+            type: string
+            enum:
+              - REPS
+              - TIME
+              - BODYWEIGHT
+              - DISTANCE
+        - name: muscle
+          required: false
+          in: query
+          description: Filter by muscle slug
+          schema:
+            type: string
+        - name: scope
+          required: false
+          in: query
+          schema:
+            default: all
+            type: string
+            enum:
+              - all
+              - global
+              - mine
+      responses:
+        200:
+          description: Paginated exercises list
+      security:
+        - bearer: []
+      summary: Search available global and private exercises
+      tags:
+        - Exercises
+    post:
+      operationId: ExercisesController_create
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateExerciseDto"
+      responses:
+        201:
+          description: Exercise created
+      security:
+        - bearer: []
+      summary: Create a private exercise
+      tags:
+        - Exercises
+  /v1/exercises/{id}:
+    patch:
+      operationId: ExercisesController_update
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateExerciseDto"
+      responses:
+        200:
+          description: Exercise updated
+        403:
+          description: Global exercise cannot be edited
+        404:
+          description: Exercise not found
+      security:
+        - bearer: []
+      summary: Update a private exercise owned by the authenticated user
+      tags:
+        - Exercises
+  /v1/muscles:
+    get:
+      operationId: MusclesController_list
+      parameters: []
+      responses:
+        200:
+          description: Muscle catalog for exercise forms
+      security:
+        - bearer: []
+      summary: List all muscles ordered by name
+      tags:
+        - Exercises
+  /v1/media:
+    post:
+      operationId: MediaController_upload
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                source:
+                  type: string
+                license:
+                  type: string
+                attribution:
+                  type: string
+      responses:
+        201:
+          description: Media uploaded and metadata saved
+        400:
+          description: Invalid file type or metadata
+        413:
+          description: File exceeds upload size limit
+      security:
+        - bearer: []
+      summary: "Upload an exercise image or video via multipart/form-data"
+      tags:
+        - Media
+  /v1/me/media:
+    get:
+      operationId: MediaController_listOwned
+      parameters: []
+      responses:
+        200:
+          description: Owned media list
+      security:
+        - bearer: []
+      summary: List active media owned by the authenticated user
+      tags:
+        - Media
+  /v1/media/{id}:
+    delete:
+      operationId: MediaController_deleteOwned
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Media deleted
+      security:
+        - bearer: []
+      summary: "Soft-delete owned media and detach from exercises"
+      tags:
+        - Media
+    get:
+      operationId: MediaController_getMedia
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Media stream
+        206:
+          description: Partial media stream
+        404:
+          description: Media not found or inaccessible
+      security:
+        - bearer: []
+      summary: Stream authorized media asset with Bearer token (supports Range)
+      tags:
+        - Media
+  /v1/media/{id}/signed-url:
+    post:
+      operationId: MediaController_createSignedUrl
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        201:
+          description: Signed URL created
+        404:
+          description: Media not found or inaccessible
+      security:
+        - bearer: []
+      summary: "Create a short-lived signed URL for media suitable for img/video src"
+      tags:
+        - Media
+  /v1/public/media/{id}:
+    get:
+      operationId: MediaController_getPublicSignedMedia
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: exp
+          required: true
+          in: query
+          description: Unix expiry timestamp (seconds) from the signed URL
+          schema:
+            type: number
+        - name: sig
+          required: true
+          in: query
+          description: HMAC signature for media access
+          schema:
+            type: string
+      responses:
+        200:
+          description: Media stream
+        206:
+          description: Partial media stream
+        404:
+          description: "Invalid, expired, or unknown media signature"
+      summary: "Stream media via short-lived signed URL (supports Range)"
+      tags:
+        - Media
+  /v1/me/routines:
+    get:
+      operationId: RoutinesController_listOwn
+      parameters:
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: cursor
+          required: false
+          in: query
+          description: Opaque pagination cursor
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: List ASSIGNED routines owned by or assigned to the authenticated user
+      tags:
+        - Routines
+    post:
+      operationId: RoutinesController_createOwn
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRoutineDto"
+      responses:
+        201:
+          description: Routine created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutineDetail"
+      security:
+        - bearer: []
+      summary: "Create a self-authored ASSIGNED routine"
+      tags:
+        - Routines
+  /v1/me/routine-templates:
+    get:
+      operationId: RoutinesController_listTemplates
+      parameters:
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: cursor
+          required: false
+          in: query
+          description: Opaque pagination cursor
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: List TEMPLATE routines owned by the authenticated personal
+      tags:
+        - Routines
+  /v1/routine-templates/{id}/apply:
+    post:
+      operationId: RoutinesController_applyTemplate
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApplyRoutineTemplateDto"
+      responses:
+        201:
+          description: Assigned draft created from template
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutineDetail"
+      security:
+        - bearer: []
+      summary: Apply a TEMPLATE routine to an actively linked student as DRAFT
+      tags:
+        - Routines
+  /v1/students/{id}/routines:
+    get:
+      operationId: RoutinesController_listStudentRoutines
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: cursor
+          required: false
+          in: query
+          description: Opaque pagination cursor
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: List routines authored by the trainer for an actively linked student
+      tags:
+        - Routines
+    post:
+      operationId: RoutinesController_createStudentRoutine
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRoutineDto"
+      responses:
+        201:
+          description: Routine created for student
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutineDetail"
+      security:
+        - bearer: []
+      summary: Create a routine for an actively linked student
+      tags:
+        - Routines
+  /v1/routines/{id}:
+    get:
+      operationId: RoutinesController_getRoutine
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutineDetail"
+      security:
+        - bearer: []
+      summary: Read full routine plan if authorized
+      tags:
+        - Routines
+    put:
+      operationId: RoutinesController_replaceRoutine
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReplaceRoutineDto"
+      responses:
+        200:
+          description: Routine updated and revision incremented
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutineDetail"
+        409:
+          description: Revision conflict
+      security:
+        - bearer: []
+      summary: Upsert routine plan using baseRevision optimistic lock
+      tags:
+        - Routines
+  /v1/routines/{id}/copy:
+    post:
+      operationId: RoutinesController_copyRoutine
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CopyRoutineDto"
+      responses:
+        201:
+          description: Routine copied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutineDetail"
+      security:
+        - bearer: []
+      summary: "Copy a routine (duplicate, copy to student, or save as TEMPLATE)"
+      tags:
+        - Routines
+  /v1/routines/{id}/activate:
+    post:
+      operationId: RoutinesController_activateRoutine
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActivateRoutineResponse"
+      security:
+        - bearer: []
+      summary: Activate ASSIGNED routine for its trainee
+      tags:
+        - Routines
+  /v1/me/workouts:
+    get:
+      operationId: WorkoutSessionsController_listAvailableWorkouts
+      parameters:
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: cursor
+          required: false
+          in: query
+          description: Opaque pagination cursor
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: List active workouts available for execution
+      tags:
+        - Workout Sessions
+  /v1/me/workouts/{id}/offline-package:
+    get:
+      operationId: WorkoutSessionsController_getOfflinePackage
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OfflinePackage"
+      security:
+        - bearer: []
+      summary: "Download workout plan, revision, and latest loads for offline execution"
+      tags:
+        - Workout Sessions
+  /v1/me/workout-sessions:
+    post:
+      operationId: WorkoutSessionsController_submitSession
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitWorkoutSessionDto"
+      responses:
+        200:
+          description: Idempotent replay returned existing session
+        201:
+          description: Session recorded
+        403:
+          description: "Trainer-student link revoked while offline"
+        404:
+          description: Workout unavailable or not found
+        409:
+          description: Idempotency conflict (different payload for same ID)
+      security:
+        - bearer: []
+      summary: Submit a completed workout session idempotently
+      tags:
+        - Workout Sessions
+    get:
+      operationId: WorkoutSessionsController_listOwnSessions
+      parameters:
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: cursor
+          required: false
+          in: query
+          description: Opaque pagination cursor
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: List own recorded workout sessions
+      tags:
+        - Workout Sessions
+  /v1/me/workout-sessions/{id}:
+    get:
+      operationId: WorkoutSessionsController_getOwnSession
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: Get details of a specific recorded session
+      tags:
+        - Workout Sessions
+    patch:
+      operationId: WorkoutSessionsController_patchOwnSession
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchWorkoutSessionDto"
+      responses:
+        200:
+          description: Session updated
+        409:
+          description: Edit window expired
+      security:
+        - bearer: []
+      summary: "Edit startedAt, finishedAt, or feedback within the edit window"
+      tags:
+        - Workout Sessions
+  /v1/students/{id}/workout-sessions:
+    get:
+      operationId: WorkoutSessionsController_listStudentSessions
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: cursor
+          required: false
+          in: query
+          description: Opaque pagination cursor
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: List workout sessions of an actively linked student
+      tags:
+        - Workout Sessions
+  /v1/me/exercises/{id}/history:
+    get:
+      operationId: HistoryController_getExerciseHistory
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: cursor
+          required: false
+          in: query
+          description: Opaque pagination cursor
+          schema:
+            type: string
+      responses:
+        200:
+          description: Exercise history and last recorded load
+      security:
+        - bearer: []
+      summary: Get personal execution history and last load for an exercise
+      tags:
+        - History
+  /v1/me/exercises/{id}/load-evolution:
+    get:
+      operationId: HistoryController_getOwnLoadEvolution
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: from
+          required: true
+          in: query
+          schema:
+            format: "date-time"
+            example: "2026-01-01T00:00:00.000Z"
+            type: string
+        - name: to
+          required: true
+          in: query
+          schema:
+            format: "date-time"
+            example: "2026-12-01T23:59:59.000Z"
+            type: string
+        - name: bucket
+          required: false
+          in: query
+          schema:
+            default: session
+            type: string
+            enum:
+              - session
+              - day
+              - week
+      responses:
+        200:
+          description: Load evolution points
+      security:
+        - bearer: []
+      summary: Get load evolution time series for an exercise
+      tags:
+        - History
+  /v1/students/{studentId}/exercises/{id}/load-evolution:
+    get:
+      operationId: HistoryController_getStudentLoadEvolution
+      parameters:
+        - name: studentId
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: from
+          required: true
+          in: query
+          schema:
+            format: "date-time"
+            example: "2026-01-01T00:00:00.000Z"
+            type: string
+        - name: to
+          required: true
+          in: query
+          schema:
+            format: "date-time"
+            example: "2026-12-01T23:59:59.000Z"
+            type: string
+        - name: bucket
+          required: false
+          in: query
+          schema:
+            default: session
+            type: string
+            enum:
+              - session
+              - day
+              - week
+      responses:
+        200:
+          description: Load evolution points
+        404:
+          description: Student link or exercise not found
+      security:
+        - bearer: []
+      summary: Get load evolution for a linked student exercise
+      tags:
+        - History
+  /v1/routines/{id}/share-links:
+    post:
+      operationId: SharingController_createShareLink
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateShareLinkDto"
+      responses:
+        201:
+          description: Share link created; secret token returned once
+      security:
+        - bearer: []
+      summary: "Create a public read-only share link for a routine"
+      tags:
+        - Sharing
+  /v1/routines/{id}/share-links/{linkId}:
+    delete:
+      operationId: SharingController_revokeShareLink
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: linkId
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: Revoke a routine share link
+      tags:
+        - Sharing
+  /v1/public/routines/{token}:
+    get:
+      operationId: SharingController_getPublicRoutine
+      parameters:
+        - name: token
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Minimal routine projection without personal data
+        404:
+          description: "Invalid, expired, or revoked share link"
+      summary: Read minimal public projection of a shared routine
+      tags:
+        - Sharing
+  /v1/me/chat/threads:
+    get:
+      operationId: ChatController_listThreads
+      parameters: []
+      responses:
+        200:
+          description: Chat threads
+      security:
+        - bearer: []
+      summary: List chat threads for the authenticated user
+      tags:
+        - Chat
+  /v1/students/{id}/chat/thread:
+    post:
+      operationId: ChatController_openStudentThread
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        201:
+          description: Chat thread ready
+      security:
+        - bearer: []
+      summary: Open or get chat thread for an active student link
+      tags:
+        - Chat
+  /v1/me/trainers/{id}/chat/thread:
+    post:
+      operationId: ChatController_openTrainerThread
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        201:
+          description: Chat thread ready
+      security:
+        - bearer: []
+      summary: Open or get chat thread with an active trainer
+      tags:
+        - Chat
+  /v1/chat/threads/{id}/messages:
+    get:
+      operationId: ChatController_listMessages
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: cursor
+          required: false
+          in: query
+          description: Opaque pagination cursor
+          schema:
+            type: string
+      responses:
+        200:
+          description: Paginated messages
+      security:
+        - bearer: []
+      summary: List messages in a chat thread
+      tags:
+        - Chat
+    post:
+      operationId: ChatController_sendMessage
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendChatMessageDto"
+      responses:
+        201:
+          description: Message created
+      security:
+        - bearer: []
+      summary: Send a chat message
+      tags:
+        - Chat
+  /v1/chat/threads/{id}/read:
+    post:
+      operationId: ChatController_markRead
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Messages marked as read
+      security:
+        - bearer: []
+      summary: Mark unread messages from the other participant as read
+      tags:
+        - Chat
+  /v1/me/health-metrics/batch:
+    post:
+      operationId: HealthMetricsController_ingestBatch
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchHealthMetricsDto"
+      responses:
+        201:
+          description: Batch accepted
+      security:
+        - bearer: []
+      summary: Ingest health metric samples from the mobile app
+      tags:
+        - Health Metrics
+  /v1/me/health-metrics:
+    get:
+      operationId: HealthMetricsController_listOwn
+      parameters:
+        - name: from
+          required: true
+          in: query
+          schema:
+            format: "date-time"
+            example: "2026-01-01T00:00:00.000Z"
+            type: string
+        - name: to
+          required: true
+          in: query
+          schema:
+            format: "date-time"
+            example: "2026-12-01T23:59:59.000Z"
+            type: string
+        - name: type
+          required: false
+          in: query
+          schema:
+            type: string
+            enum:
+              - HEART_RATE
+              - ACTIVE_ENERGY
+              - STEPS
+              - WORKOUT_HEART_RATE
+        - name: sessionId
+          required: false
+          in: query
+          schema:
+            format: uuid
+            type: string
+      responses:
+        200:
+          description: Health metrics for window
+      security:
+        - bearer: []
+      summary: List own health metrics in a time window
+      tags:
+        - Health Metrics
+  /v1/students/{id}/health-metrics:
+    get:
+      operationId: HealthMetricsController_listStudent
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: from
+          required: true
+          in: query
+          schema:
+            format: "date-time"
+            example: "2026-01-01T00:00:00.000Z"
+            type: string
+        - name: to
+          required: true
+          in: query
+          schema:
+            format: "date-time"
+            example: "2026-12-01T23:59:59.000Z"
+            type: string
+        - name: type
+          required: false
+          in: query
+          schema:
+            type: string
+            enum:
+              - HEART_RATE
+              - ACTIVE_ENERGY
+              - STEPS
+              - WORKOUT_HEART_RATE
+        - name: sessionId
+          required: false
+          in: query
+          schema:
+            format: uuid
+            type: string
+      responses:
+        200:
+          description: Student health metrics for window
+      security:
+        - bearer: []
+      summary: List health metrics for a linked student in a time window
+      tags:
+        - Health Metrics
+  /v1/me/workout-sessions/{id}/health-metrics:
+    get:
+      operationId: HealthMetricsController_listOwnSession
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Health metrics for session
+      security:
+        - bearer: []
+      summary: List health metrics linked to own workout session
+      tags:
+        - Health Metrics
+  /v1/me/workout-sessions/{id}/health-metrics/summary:
+    get:
+      operationId: HealthMetricsController_summarizeOwnSession
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Aggregated metrics for session
+      security:
+        - bearer: []
+      summary: Summarize health metrics for own workout session
+      tags:
+        - Health Metrics
+  /v1/students/{id}/workout-sessions/{sessionId}/health-metrics:
+    get:
+      operationId: HealthMetricsController_listStudentSession
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: sessionId
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Health metrics for session
+      security:
+        - bearer: []
+      summary: List health metrics for a linked student session
+      tags:
+        - Health Metrics
+  /v1/students/{id}/workout-sessions/{sessionId}/health-metrics/summary:
+    get:
+      operationId: HealthMetricsController_summarizeStudentSession
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: sessionId
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Aggregated metrics for session
+      security:
+        - bearer: []
+      summary: Summarize health metrics for a linked student session
+      tags:
+        - Health Metrics
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token JWT (quando AUTH_DISABLED=false)
+    devUser:
+      type: apiKey
+      in: header
+      name: "X-Dev-User-Id"
+      description: "UUID de usuário existente para impersonação em AUTH_DISABLED=true. Sem header usa dev@opengym.local."
+  schemas:
+    UpsertDeviceTokenDto:
+      type: object
+      properties:
+        platform:
+          type: string
+          enum:
+            - IOS
+            - ANDROID
+            - WEB
+        token:
+          type: string
+          example: "fcm-or-apns-token"
+        appVersion:
+          type: string
+          example: 1.0.0
+      required:
+        - platform
+        - token
+    RegisterDto:
+      type: object
+      properties:
+        name:
+          type: string
+          example: Ana Silva
+          minLength: 2
+          maxLength: 120
+        email:
+          type: string
+          example: "ana@opengym.local"
+        password:
+          type: string
+          example: "Str0ngP@ssw0rd!"
+          minLength: 8
+          maxLength: 128
+        roles:
+          type: array
+          default:
+            - TRAINEE
+          example:
+            - TRAINEE
+          items:
+            type: string
+            enum:
+              - PERSONAL
+              - TRAINEE
+      required:
+        - name
+        - email
+        - password
+    LoginDto:
+      type: object
+      properties:
+        email:
+          type: string
+          example: "ana@opengym.local"
+        password:
+          type: string
+          example: "Str0ngP@ssw0rd!"
+      required:
+        - email
+        - password
+    RefreshDto:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+          description: Opaque refresh token issued by login/register/refresh
+      required:
+        - refreshToken
+    LogoutDto:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+          description: Specific refresh token to revoke; omit to revoke all active sessions
+    DeleteAccountDto:
+      type: object
+      properties:
+        confirmEmail:
+          type: string
+          description: "Must match the authenticated user email (case-insensitive)"
+          example: "aluno@example.com"
+      required:
+        - confirmEmail
+    CreateInvitationDto:
+      type: object
+      properties:
+        expiresInHours:
+          type: number
+          description: Invitation validity duration in hours (1 to 720)
+          minimum: 1
+          maximum: 720
+        email:
+          type: string
+          description: "Optional invitee e-mail. Delivery failure does not block invitation creation."
+          example: "aluno@example.com"
+    AcceptInvitationDto:
+      type: object
+      properties:
+        token:
+          type: string
+          description: "High-entropy invitation secret token"
+      required:
+        - token
+    ResendInvitationDto:
+      type: object
+      properties:
+        email:
+          type: string
+          description: Required when the invitation has no inviteeEmail yet
+          example: "aluno@example.com"
+    ExerciseMuscleInputDto:
+      type: object
+      properties:
+        muscleId:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum:
+            - PRIMARY
+            - SECONDARY
+      required:
+        - muscleId
+        - role
+    CreateExerciseDto:
+      type: object
+      properties:
+        name:
+          type: string
+          example: Agachamento Búlgaro
+          minLength: 2
+          maxLength: 150
+        instructions:
+          type: string
+          example: Mantenha o tronco estável e desça controladamente.
+        category:
+          type: string
+          example: legs
+          minLength: 2
+          maxLength: 80
+        exerciseType:
+          type: string
+          enum:
+            - REPS
+            - TIME
+            - BODYWEIGHT
+            - DISTANCE
+          example: REPS
+        muscles:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExerciseMuscleInputDto"
+        videoUrl:
+          type: string
+          example: "https://youtube.com/watch?v=abc"
+          description: External https video URL (no upload)
+        mediaIds:
+          description: Ordered list of authorized media asset IDs
+          type: array
+          items:
+            type: string
+      required:
+        - name
+        - category
+        - exerciseType
+    UpdateExerciseDto:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 150
+        instructions:
+          type: string
+        category:
+          type: string
+          minLength: 2
+          maxLength: 80
+        exerciseType:
+          type: string
+          enum:
+            - REPS
+            - TIME
+            - BODYWEIGHT
+            - DISTANCE
+        videoUrl:
+          type: object
+          example: "https://youtube.com/watch?v=abc"
+          nullable: true
+          description: External https video URL; null clears the field
+        muscles:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExerciseMuscleInputDto"
+        mediaIds:
+          type: array
+          items:
+            type: string
+    PlannedSetInputDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Existing planned set ID to preserve across revisions
+        position:
+          type: number
+          example: 1
+          minimum: 1
+        type:
+          type: string
+          enum:
+            - WORK
+            - WARMUP
+            - DROP
+          default: WORK
+        targetReps:
+          type: object
+          example: 10
+          minimum: 1
+        targetSeconds:
+          type: object
+          example: 45
+          minimum: 1
+        targetLoadKg:
+          type: object
+          example: 40.5
+          minimum: 0
+      required:
+        - position
+        - type
+    WorkoutExerciseInputDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: "Existing workout-exercise ID to preserve across revisions"
+        exerciseId:
+          type: string
+          format: uuid
+        position:
+          type: number
+          example: 1
+          minimum: 1
+        restSeconds:
+          type: object
+          example: 90
+          minimum: 0
+        notes:
+          type: object
+          example: Controlar a fase excêntrica.
+        plannedSets:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlannedSetInputDto"
+      required:
+        - exerciseId
+        - position
+        - plannedSets
+    WorkoutSegmentInputDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Existing segment ID to preserve across revisions
+        position:
+          type: number
+          example: 1
+          minimum: 1
+        role:
+          type: string
+          enum:
+            - WARMUP
+            - WORK
+            - RECOVERY
+            - COOLDOWN
+            - REPEAT_GROUP
+          example: WORK
+        repeatCount:
+          type: object
+          example: 5
+          minimum: 2
+          description: Required when role is REPEAT_GROUP
+        targetDistanceMeters:
+          type: object
+          example: 1000
+          minimum: 1
+        targetDurationSeconds:
+          type: object
+          example: 600
+          minimum: 1
+        targetPaceSecPerKmMin:
+          type: object
+          example: 230
+          minimum: 60
+          description: Pace lower bound in sec/km
+        targetPaceSecPerKmMax:
+          type: object
+          example: 240
+          minimum: 60
+          description: Pace upper bound in sec/km
+        notes:
+          type: object
+          example: RPE 6
+        children:
+          description: Children only allowed when role is REPEAT_GROUP
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkoutSegmentInputDto"
+      required:
+        - position
+        - role
+    WorkoutInputDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Existing workout ID to preserve across revisions
+        name:
+          type: string
+          example: Treino A
+          minLength: 1
+          maxLength: 150
+        position:
+          type: number
+          example: 1
+          minimum: 1
+        modality:
+          type: string
+          enum:
+            - STRENGTH
+            - RUNNING
+          default: STRENGTH
+          description: STRENGTH uses exercises; RUNNING uses segments
+        runType:
+          type: string
+          enum:
+            - EASY
+            - TEMPO
+            - INTERVAL
+            - LONG
+            - RECOVERY
+            - CUSTOM
+          description: Required when modality is RUNNING; must be null/omitted for STRENGTH
+        scheduledDate:
+          type: object
+          example: "2026-12-15"
+          description: "Specific calendar date for execution (YYYY-MM-DD)."
+        scheduledWeekday:
+          type: string
+          enum:
+            - MONDAY
+            - TUESDAY
+            - WEDNESDAY
+            - THURSDAY
+            - FRIDAY
+            - SATURDAY
+            - SUNDAY
+          description: Recurring weekday for execution. Cannot be combined with scheduledDate.
+        exercises:
+          description: Required (possibly empty) for STRENGTH; must be empty for RUNNING
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkoutExerciseInputDto"
+        segments:
+          description: "Required (non-empty) for RUNNING; must be empty for STRENGTH"
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkoutSegmentInputDto"
+      required:
+        - name
+        - position
+    CreateRoutineDto:
+      type: object
+      properties:
+        name:
+          type: string
+          example: Hipertrofia ABC
+          minLength: 2
+          maxLength: 150
+        workouts:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkoutInputDto"
+      required:
+        - name
+    ApplyRoutineTemplateDto:
+      type: object
+      properties:
+        traineeId:
+          type: string
+          format: uuid
+          description: Actively linked student that will receive the draft
+        name:
+          type: string
+          minLength: 2
+          maxLength: 150
+      required:
+        - traineeId
+    ReplaceRoutineDto:
+      type: object
+      properties:
+        baseRevision:
+          type: number
+          example: 1
+          minimum: 1
+          description: Expected current routine revision for optimistic locking
+        name:
+          type: string
+          example: "Hipertrofia ABC - Fase 2"
+          minLength: 2
+          maxLength: 150
+        workouts:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkoutInputDto"
+      required:
+        - baseRevision
+        - name
+        - workouts
+    CopyRoutineDto:
+      type: object
+      properties:
+        targetTraineeId:
+          type: string
+          format: uuid
+          description: Student to receive the copied ASSIGNED routine (requires active link)
+        asTemplate:
+          type: boolean
+          description: "When true, creates a TEMPLATE owned by the author"
+          default: false
+        name:
+          type: string
+          minLength: 2
+          maxLength: 150
+    SubmitSessionSetDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        plannedSetId:
+          type: object
+          format: uuid
+          nullable: true
+        position:
+          type: number
+          example: 1
+          minimum: 1
+        type:
+          type: string
+          enum:
+            - WORK
+            - WARMUP
+            - DROP
+          default: WORK
+        reps:
+          type: object
+          example: 10
+          minimum: 0
+          nullable: true
+        loadKg:
+          type: object
+          example: 40
+          minimum: 0
+          nullable: true
+        durationSeconds:
+          type: object
+          example: null
+          minimum: 0
+          nullable: true
+        completedAt:
+          type: object
+          format: "date-time"
+          nullable: true
+        notes:
+          type: object
+          example: Drop set até a falha
+          nullable: true
+          maxLength: 500
+      required:
+        - id
+        - position
+        - type
+    SubmitSessionExerciseDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        exerciseId:
+          type: string
+          format: uuid
+        nameSnapshot:
+          type: string
+          example: Agachamento
+        position:
+          type: number
+          example: 1
+          minimum: 1
+        sets:
+          type: array
+          items:
+            $ref: "#/components/schemas/SubmitSessionSetDto"
+      required:
+        - id
+        - exerciseId
+        - nameSnapshot
+        - position
+        - sets
+    SubmitWorkoutSessionDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: "Client-generated UUID for idempotent submission"
+        workoutId:
+          type: string
+          format: uuid
+        routineRevision:
+          type: number
+          example: 1
+          minimum: 1
+        workoutNameSnapshot:
+          type: string
+          example: Treino A
+        startedAt:
+          type: string
+          format: "date-time"
+          example: "2026-12-07T10:00:00Z"
+        finishedAt:
+          type: string
+          format: "date-time"
+          example: "2026-12-07T10:45:00Z"
+        feedback:
+          type: object
+          example: Treino concluído
+          nullable: true
+        exercises:
+          type: array
+          items:
+            $ref: "#/components/schemas/SubmitSessionExerciseDto"
+      required:
+        - id
+        - workoutId
+        - routineRevision
+        - workoutNameSnapshot
+        - startedAt
+        - finishedAt
+        - exercises
+    PatchWorkoutSessionDto:
+      type: object
+      properties:
+        startedAt:
+          type: string
+          format: "date-time"
+        finishedAt:
+          type: string
+          format: "date-time"
+        feedback:
+          type: object
+          example: Ajuste de horário
+          nullable: true
+    CreateShareLinkDto:
+      type: object
+      properties:
+        expiresInHours:
+          type: number
+          description: Optional link validity in hours (1 to 8760)
+          minimum: 1
+          maximum: 8760
+    SendChatMessageDto:
+      type: object
+      properties:
+        body:
+          type: string
+          example: "Como foi o treino de hoje?"
+          maxLength: 2000
+      required:
+        - body
+    HealthMetricSampleDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: "Client-generated UUID for idempotency"
+        type:
+          type: string
+          enum:
+            - HEART_RATE
+            - ACTIVE_ENERGY
+            - STEPS
+            - WORKOUT_HEART_RATE
+        recordedAt:
+          type: string
+          format: "date-time"
+        value:
+          type: number
+          example: 142
+        unit:
+          type: string
+          example: bpm
+        source:
+          type: string
+          enum:
+            - APPLE_HEALTH
+            - APPLE_WATCH
+            - GOOGLE_FIT
+            - MANUAL
+        sessionId:
+          type: object
+          format: uuid
+        rawRef:
+          type: object
+          description: "Stable source reference (HealthKit UUID, etc.)"
+          maxLength: 255
+      required:
+        - id
+        - type
+        - recordedAt
+        - value
+        - unit
+        - source
+    BatchHealthMetricsDto:
+      type: object
+      properties:
+        samples:
+          type: array
+          items:
+            $ref: "#/components/schemas/HealthMetricSampleDto"
+      required:
+        - samples
+    ApiError:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: object
+          required:
+            - code
+            - message
+            - requestId
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+            requestId:
+              type: string
+    PaginatedMeta:
+      type: object
+      required:
+        - items
+        - nextCursor
+      properties:
+        items:
+          type: array
+          items: {}
+        nextCursor:
+          type: string
+          nullable: true
+    UserRole:
+      type: string
+      enum:
+        - PERSONAL
+        - TRAINEE
+    ExerciseType:
+      type: string
+      enum:
+        - REPS
+        - TIME
+        - BODYWEIGHT
+        - DISTANCE
+    WorkoutModality:
+      type: string
+      enum:
+        - STRENGTH
+        - RUNNING
+    RunWorkoutType:
+      type: string
+      enum:
+        - EASY
+        - TEMPO
+        - INTERVAL
+        - LONG
+        - RECOVERY
+        - CUSTOM
+    WorkoutSegmentRole:
+      type: string
+      enum:
+        - WARMUP
+        - WORK
+        - RECOVERY
+        - COOLDOWN
+        - REPEAT_GROUP
+    RoutineStatus:
+      type: string
+      enum:
+        - DRAFT
+        - ACTIVE
+        - ARCHIVED
+    RoutineKind:
+      type: string
+      enum:
+        - ASSIGNED
+        - TEMPLATE
+    PlannedSetType:
+      type: string
+      enum:
+        - WORK
+        - WARMUP
+        - DROP
+    UserView:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - DISABLED
+        roles:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserRole"
+        createdAt:
+          type: string
+          format: "date-time"
+    AuthTokensResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        accessTokenExpiresAt:
+          type: string
+          format: "date-time"
+        refreshTokenExpiresAt:
+          type: string
+          format: "date-time"
+        user:
+          $ref: "#/components/schemas/UserView"
+    PlannedSetView:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        position:
+          type: integer
+        type:
+          $ref: "#/components/schemas/PlannedSetType"
+        targetReps:
+          type: integer
+          nullable: true
+        targetSeconds:
+          type: integer
+          nullable: true
+        targetLoadKg:
+          type: number
+          nullable: true
+    WorkoutSegmentView:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        position:
+          type: integer
+        role:
+          $ref: "#/components/schemas/WorkoutSegmentRole"
+        repeatCount:
+          type: integer
+          nullable: true
+        targetDistanceMeters:
+          type: integer
+          nullable: true
+        targetDurationSeconds:
+          type: integer
+          nullable: true
+        targetPaceSecPerKmMin:
+          type: integer
+          nullable: true
+        targetPaceSecPerKmMax:
+          type: integer
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        children:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkoutSegmentView"
+    RoutineExerciseView:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        exerciseId:
+          type: string
+          format: uuid
+        position:
+          type: integer
+        restSeconds:
+          type: integer
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        exercise:
+          type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+            category:
+              type: string
+            exerciseType:
+              $ref: "#/components/schemas/ExerciseType"
+            instructions:
+              type: string
+              nullable: true
+        plannedSets:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlannedSetView"
+    RoutineWorkoutView:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        position:
+          type: integer
+        modality:
+          $ref: "#/components/schemas/WorkoutModality"
+        runType:
+          allOf:
+            - $ref: "#/components/schemas/RunWorkoutType"
+          nullable: true
+        exercises:
+          type: array
+          items:
+            $ref: "#/components/schemas/RoutineExerciseView"
+        segments:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkoutSegmentView"
+    RoutineSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        authorId:
+          type: string
+          format: uuid
+        traineeId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        status:
+          $ref: "#/components/schemas/RoutineStatus"
+        kind:
+          $ref: "#/components/schemas/RoutineKind"
+        revision:
+          type: integer
+        createdAt:
+          type: string
+          format: "date-time"
+        updatedAt:
+          type: string
+          format: "date-time"
+    RoutineDetail:
+      allOf:
+        - $ref: "#/components/schemas/RoutineSummary"
+        - type: object
+          properties:
+            workouts:
+              type: array
+              items:
+                $ref: "#/components/schemas/RoutineWorkoutView"
+    AvailableWorkoutItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        position:
+          type: integer
+        modality:
+          $ref: "#/components/schemas/WorkoutModality"
+        runType:
+          allOf:
+            - $ref: "#/components/schemas/RunWorkoutType"
+          nullable: true
+        routineId:
+          type: string
+          format: uuid
+        routineName:
+          type: string
+        routineRevision:
+          type: integer
+        authorId:
+          type: string
+          format: uuid
+        exerciseCount:
+          type: integer
+        segmentCount:
+          type: integer
+    OfflinePackage:
+      type: object
+      properties:
+        fetchedAt:
+          type: string
+          format: "date-time"
+        routineId:
+          type: string
+          format: uuid
+        routineName:
+          type: string
+        routineRevision:
+          type: integer
+        workout:
+          $ref: "#/components/schemas/RoutineWorkoutView"
+    ActivateRoutineResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - ACTIVE
+        kind:
+          $ref: "#/components/schemas/RoutineKind"
+        revision:
+          type: integer
+        updatedAt:
+          type: string
+          format: "date-time"
+    MuscleView:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+    RunningWorkoutExample:
+      type: object
+      description: Example shape for modality=RUNNING. Prefer CreateRoutineDto/ReplaceRoutineDto + WorkoutInputDto/WorkoutSegmentInputDto for requests.
+      properties:
+        name:
+          type: string
+          example: VO2 5x1000
+        position:
+          type: integer
+          example: 1
+        modality:
+          type: string
+          enum:
+            - RUNNING
+        runType:
+          type: string
+          enum:
+            - INTERVAL
+        exercises:
+          type: array
+          maxItems: 0
+          items: {}
+        segments:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkoutSegmentInputDto"
+security:
+  - bearer: []
+  - devUser: []

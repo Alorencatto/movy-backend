@@ -1,8 +1,11 @@
 import { z } from 'zod';
 
-const boolish = z
-  .union([z.boolean(), z.enum(['true', 'false'])])
-  .transform((value) => (typeof value === 'boolean' ? value : value === 'true'));
+const boolish = z.preprocess((value) => {
+  if (typeof value === 'string') {
+    return value.trim().toLowerCase();
+  }
+  return value;
+}, z.union([z.boolean(), z.enum(['true', 'false'])]).transform((value) => value === true || value === 'true'));
 
 export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -17,10 +20,12 @@ export const envSchema = z.object({
         .filter(Boolean),
     ),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  /** Neon direct/unpooled URL for Prisma migrate; locally usually equals DATABASE_URL. */
+  DATABASE_URL_UNPOOLED: z.string().min(1).optional(),
   /**
    * Bypass de desenvolvimento: quando true, nenhuma rota exige Bearer token.
    * O usuário usado é DEV_USER_ID, o header X-Dev-User-Id ou o usuário dev padrão.
-   * Nunca pode ser true com NODE_ENV=production.
+   * Aceita true/false case-insensitive. Em production gera aviso (não bloqueia).
    */
   AUTH_DISABLED: boolish.default(false),
   /** UUID opcional de um usuário já existente para usar como identidade dev padrão. */
@@ -45,14 +50,17 @@ export const envSchema = z.object({
   MEDIA_SIGNED_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(300),
   /** Base pública opcional para montar URL absoluta (ex.: https://api.movy.app). */
   PUBLIC_API_BASE_URL: z.string().url().optional(),
-  /** Storage local por padrão; S3 só quando configurado. */
-  STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
+  /** Storage local por padrão; s3 ou blob quando configurados. */
+  STORAGE_DRIVER: z.enum(['local', 's3', 'blob']).default('local'),
   S3_BUCKET: z.string().min(1).optional(),
   S3_REGION: z.string().min(1).optional(),
   S3_ENDPOINT: z.string().url().optional(),
   S3_ACCESS_KEY_ID: z.string().min(1).optional(),
   S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
   S3_FORCE_PATH_STYLE: boolish.default(true),
+  /** Vercel Blob read-write token (required for client uploads / non-OIDC). */
+  BLOB_READ_WRITE_TOKEN: z.string().min(1).optional(),
+  BLOB_STORE_ID: z.string().min(1).optional(),
   /** Provedor de e-mail transacional. noop = local sem rede. */
   EMAIL_PROVIDER: z.enum(['resend', 'noop']).default('noop'),
   RESEND_API_KEY: z.string().min(1).optional(),
@@ -80,8 +88,8 @@ export function validateEnv(config: Record<string, unknown>): EnvConfig {
   }
 
   if (parsed.data.NODE_ENV === 'production' && parsed.data.AUTH_DISABLED) {
-    throw new Error(
-      'Invalid environment configuration: AUTH_DISABLED cannot be true when NODE_ENV=production.',
+    console.warn(
+      'WARNING: AUTH_DISABLED=true in production. Protected routes will not require Bearer tokens.',
     );
   }
 
@@ -108,6 +116,16 @@ export function validateEnv(config: Record<string, unknown>): EnvConfig {
     if (missing.length > 0) {
       throw new Error(
         `Invalid environment configuration: ${missing.join(', ')} required when STORAGE_DRIVER=s3.`,
+      );
+    }
+  }
+
+  if (parsed.data.STORAGE_DRIVER === 'blob') {
+    const hasOidc = Boolean(parsed.data.BLOB_STORE_ID);
+    const hasToken = Boolean(parsed.data.BLOB_READ_WRITE_TOKEN);
+    if (!hasOidc && !hasToken) {
+      throw new Error(
+        'Invalid environment configuration: BLOB_READ_WRITE_TOKEN or BLOB_STORE_ID required when STORAGE_DRIVER=blob.',
       );
     }
   }

@@ -14,17 +14,30 @@ const SAFE_STORAGE_KEY_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a
 @Injectable()
 export class LocalStorageProvider implements StorageProvider, OnModuleInit {
   private readonly baseDir: string;
+  private readonly enabled: boolean;
 
   constructor(configService: ConfigService<EnvConfig, true>) {
     const uploadDir = configService.get('UPLOAD_DIR', { infer: true });
     this.baseDir = path.resolve(process.cwd(), uploadDir);
+    this.enabled = configService.get('STORAGE_DRIVER', { infer: true }) === 'local';
   }
 
   async onModuleInit(): Promise<void> {
-    await mkdir(this.baseDir, { recursive: true });
+    // Never mkdir on Vercel/read-only FS; Blob/S3 must be used in production.
+    if (!this.enabled || this.isReadOnlyServerlessFs()) {
+      return;
+    }
+    await mkdir(this.baseDir, { recursive: true }).catch(() => undefined);
   }
 
   async save(storageKey: string, data: Buffer): Promise<void> {
+    if (!this.enabled || this.isReadOnlyServerlessFs()) {
+      throw new AppException(
+        HttpStatus.INTERNAL_SERVER_ERROR,
+        ErrorCode.INTERNAL_ERROR,
+        'Local storage is unavailable in this environment. Use STORAGE_DRIVER=blob.',
+      );
+    }
     const targetPath = this.resolveSafePath(storageKey);
     const tempPath = `${targetPath}.tmp-${Date.now()}`;
     try {
@@ -35,6 +48,11 @@ export class LocalStorageProvider implements StorageProvider, OnModuleInit {
       await rm(tempPath, { force: true }).catch(() => undefined);
       throw error;
     }
+  }
+
+  private isReadOnlyServerlessFs(): boolean {
+    // Vercel sets VERCEL=1; avoid treating unrelated truthy env noise as serverless.
+    return process.env.VERCEL === '1' || Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
   }
 
   async readStream(

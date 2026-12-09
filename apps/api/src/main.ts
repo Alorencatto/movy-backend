@@ -20,10 +20,10 @@ async function bootstrap(): Promise<void> {
   await app.listen(port);
 
   const logger = new Logger('Bootstrap');
-  logger.log(`Open Gym API listening on port ${port} (/v1, docs at /v1/docs)`);
+  logger.log(`Movy API listening on port ${port} (/v1, docs at /v1/docs)`);
 }
 
 bootstrap().catch((error) => {
-  console.error('Failed to start Open Gym API:', error);
+  console.error('Failed to start Movy API:', error);
   process.exit(1);
 });

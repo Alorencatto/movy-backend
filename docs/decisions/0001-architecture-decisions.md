@@ -1,4 +1,4 @@
-# ADR-0001: Decisões Arquiteturais do Backend Open Gym (MVP)
+# ADR-0001: Decisões Arquiteturais do Backend Movy (MVP)
 
 Status: Aceita  
 Data: 2026-12-07
@@ -23,6 +23,7 @@ Data: 2026-12-07
 - **Otimistic Locking**: `PUT /v1/routines/:id` exige `baseRevision` e realiza atualização condicional atômica (`WHERE id = ... AND revision = baseRevision`), retornando `409 ROUTINE_REVISION_CONFLICT` com `currentRevision` em caso de divergência.
 - **Preservação de Histórico**: Sessões armazenam `workoutNameSnapshot`, `exerciseNameSnapshot`, `routineRevision` e referências opcionais (`ON DELETE SET NULL`), garantindo que edições futuras do plano não alterem sessões registradas.
 - **Idempotência**: `POST /v1/me/workout-sessions` recebe UUIDs gerados no cliente e calcula um SHA-256 canônico do payload (`request_hash`). Reenvios idênticos retornam `200`; conflitos de conteúdo para o mesmo ID (inclusive de outro usuário, sem vazar dados) retornam `409 IDEMPOTENCY_CONFLICT`; concorrência simultânea é tratada por restrição única no banco (`P2002`).
+- **Modalidades de treino**: um `Workout` pode ser `STRENGTH` (exercícios/séries) ou `RUNNING` (segmentos com distância/tempo/pace). Detalhes em [ADR-0002](./0002-running-workout-segments.md).
 
 ## 4. Política de Encerramento de Vínculo (MVP)
 - Ao encerrar o vínculo (`DELETE /v1/students/:id/link`), o personal perde acesso imediato ao perfil, rotinas e histórico de sessões do aluno.

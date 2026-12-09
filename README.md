@@ -1,6 +1,6 @@
-# Open Gym — Backend MVP
+# Movy — Backend MVP
 
-API REST/JSON em NestJS + TypeScript + PostgreSQL + Prisma para atender personal trainers, alunos vinculados e praticantes individuais, incluindo execução offline idempotente.
+API REST/JSON em NestJS + TypeScript + PostgreSQL + Prisma para atender personal trainers, alunos vinculados e praticantes individuais, incluindo execução offline idempotente e **prescrição de treinos de corrida** (intervalados, easy, tempo, etc.).
 
 ## Estrutura do Monorepo
 
@@ -11,6 +11,8 @@ API REST/JSON em NestJS + TypeScript + PostgreSQL + Prisma para atender personal
 - `docs/contrato-frontend-v1.md` — contrato de dados da API v1 para o frontend
 - `docs/contrato-frontend-v1.types.ts` — tipos TypeScript do contrato
 - `docs/revisao-funcionalidades.md` — revisão técnica das funcionalidades e lacunas
+- `docs/plano-implementacao-backend-pos-benchmark.md` — roadmap pós-MVP
+- `docs/agent/` — pacote para atualizar o **agente especialista** da API (manual, catálogo, receitas, system prompt)
 
 ## Pré-requisitos
 
@@ -33,7 +35,7 @@ cp .env.example apps/api/.env
 docker compose up -d postgres
 ```
 
-3. Instale dependências, aplique migrações e popule a biblioteca piloto de exercícios:
+3. Instale dependências, aplique migrações e popule a biblioteca piloto de exercícios (força + cardio `Corrida`/`Trote`):
 
 ```bash
 pnpm install
@@ -48,7 +50,30 @@ pnpm prisma:seed
 pnpm dev:api
 ```
 
-A API responderá em `http://localhost:3000/v1`, health check em `http://localhost:3000/v1/health` e documentação Swagger em `http://localhost:3000/v1/docs`.
+A API responderá em `http://localhost:4000/v1`, health check em `http://localhost:4000/v1/health` e documentação Swagger em `http://localhost:4000/v1/docs`.
+
+## Treinos de corrida (prescrição)
+
+Uma rotina pode misturar dias de musculação e corrida no mesmo plano:
+
+| `modality` | Conteúdo |
+|---|---|
+| `STRENGTH` (default) | `exercises` → `plannedSets` (reps/carga/tempo) |
+| `RUNNING` | `runType` + `segments` (distância, duração, faixa de pace; `REPEAT_GROUP` para intervalados) |
+
+Endpoints iguais aos de rotina (`POST/PUT /routines`, copy, activate, share, offline-package). A API **só monta/prescreve** corrida nesta versão; execução com Strava fica para uma fase posterior. Detalhes e exemplos: [`docs/contrato-frontend-v1.md`](docs/contrato-frontend-v1.md) e ADR [`docs/decisions/0002-running-workout-segments.md`](docs/decisions/0002-running-workout-segments.md).
+
+## Agente especialista da API
+
+Pacote pronto para colar/atualizar um agente de IA que opera a API:
+
+Wiki mínima do agente (só estes):
+
+1. [`docs/agent/SYSTEM_PROMPT.md`](docs/agent/SYSTEM_PROMPT.md)
+2. [`docs/agent/movy-api-especialista.md`](docs/agent/movy-api-especialista.md)
+3. [`docs/agent/openapi.yaml`](docs/agent/openapi.yaml)
+
+Índice do pacote: [`docs/agent/README.md`](docs/agent/README.md). Regenerar Spec: `pnpm openapi:agent`
 
 ## Autenticação em desenvolvimento
 
