@@ -62,6 +62,7 @@ User (PERSONAL | TRAINEE)
   ├── WorkoutSession (COMPLETED) → SessionExercise → SessionSet   [força]
   ├── HealthMetricSample (opcionalmente ligada à sessão)
   ├── InPersonClass (aula presencial personal↔aluno)
+  ├── WorkoutCompletion (check rápido STRENGTH/RUNNING por dia)
   ├── ChatThread / ChatMessage
   ├── ShareLink (token opaco hasheado)
   └── DevicePushToken + OutboxNotification
@@ -157,6 +158,14 @@ Pace: **segundos por km** (ex.: 4:00/km = `240`).
 - CRUD aulas: `POST|GET|PATCH|DELETE /me/in-person-classes` (+ `GET :id`); DELETE = `CANCELLED`
 - Status: `SCHEDULED` \| `COMPLETED` \| `CANCELLED` \| `NO_SHOW`
 - Musculação sem agenda **não** aparece como proposto
+- Propostos incluem `isCompleted` / `hasDetailedSession` / `completionId` (STRENGTH e RUNNING)
+
+### 4.8b Check rápido de conclusão
+- Aluno: `POST|DELETE /me/workout-completions`
+- Personal: `POST /students/:id/workout-completions` e `DELETE /students/:studentId/workout-completions/:id`
+- Body: `{ workoutId, completedOn (YYYY-MM-DD), notes? }` — força ou corrida; sem séries/pace
+- Idempotente por `(traineeId, workoutId, completedOn)`
+- Sessões detalhadas (devices/Strava) continuam em `/workout-sessions` e `/run-sessions`
 
 ### 4.9 Execução (força)
 - `GET /me/workouts` — treinos de rotinas ACTIVE (`modality`, `runType`, agenda, counts)

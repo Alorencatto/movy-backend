@@ -2175,4 +2175,106 @@ describe('Movy Backend MVP (e2e)', () => {
       .expect(200);
     expect(cancelledAgain.body.status).toBe('CANCELLED');
   });
+
+  it('Test 16: Quick-check workout completion for STRENGTH and RUNNING', async () => {
+    const trainer = await registerUser('Done Coach', 'done-coach', ['PERSONAL']);
+    const student = await registerUser('Done Student', 'done-student', ['TRAINEE']);
+
+    const inv = await request(app.getHttpServer())
+      .post('/v1/invitations')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({})
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/v1/invitations/accept')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ token: inv.body.token })
+      .expect(200);
+
+    const routine = await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/routines`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({
+        name: 'Plano check',
+        workouts: [
+          {
+            name: 'Push',
+            position: 1,
+            modality: 'STRENGTH',
+            scheduledDate: '2026-12-11',
+            exercises: [
+              {
+                exerciseId: globalExerciseId,
+                position: 1,
+                plannedSets: [{ position: 1, type: 'WORK', targetReps: 8 }],
+              },
+            ],
+          },
+          {
+            name: 'Easy run',
+            position: 2,
+            modality: 'RUNNING',
+            runType: 'EASY',
+            scheduledDate: '2026-12-12',
+            exercises: [],
+            segments: [{ position: 1, role: 'WORK', targetDistanceMeters: 5000 }],
+          },
+        ],
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post(`/v1/routines/${routine.body.id}/activate`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+
+    const strengthId = routine.body.workouts[0].id as string;
+    const runId = routine.body.workouts[1].id as string;
+
+    const byTrainer = await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/workout-completions`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({ workoutId: strengthId, completedOn: '2026-12-11' })
+      .expect(201);
+    expect(byTrainer.body.modality).toBe('STRENGTH');
+    expect(byTrainer.body.completedOn).toBe('2026-12-11');
+
+    const byStudent = await request(app.getHttpServer())
+      .post('/v1/me/workout-completions')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ workoutId: runId, completedOn: '2026-12-12', notes: 'Feito' })
+      .expect(201);
+    expect(byStudent.body.modality).toBe('RUNNING');
+    expect(byStudent.body.notes).toBe('Feito');
+
+    // Idempotent re-mark
+    await request(app.getHttpServer())
+      .post('/v1/me/workout-completions')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ workoutId: runId, completedOn: '2026-12-12' })
+      .expect(201);
+
+    const calendar = await request(app.getHttpServer())
+      .get('/v1/me/calendar')
+      .query({ from: '2026-12-11', to: '2026-12-12' })
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+
+    const day11 = calendar.body.days.find((d: { date: string }) => d.date === '2026-12-11');
+    const day12 = calendar.body.days.find((d: { date: string }) => d.date === '2026-12-12');
+    expect(day11.proposedWorkouts[0].isCompleted).toBe(true);
+    expect(day11.proposedWorkouts[0].completionId).toBe(byTrainer.body.id);
+    expect(day12.proposedWorkouts[0].isCompleted).toBe(true);
+    expect(day12.proposedWorkouts[0].modality).toBe('RUNNING');
+
+    await request(app.getHttpServer())
+      .delete(`/v1/students/${student.id}/workout-completions/${byTrainer.body.id}`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .delete(`/v1/me/workout-completions/${byStudent.body.id}`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+  });
 });

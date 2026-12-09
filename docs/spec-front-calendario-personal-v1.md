@@ -34,7 +34,7 @@ Lista em duas seções:
 | Seção | Fonte | Ações |
 |---|---|---|
 | Aulas presenciais | `days[].inPersonClasses` | criar / editar / concluir / no-show / cancelar |
-| Treinos propostos | `days[].proposedWorkouts` | abrir aluno / rotina; se STRENGTH + `hasCompletedStrengthSession`, link para sessões |
+| Treinos propostos | `days[].proposedWorkouts` | check concluído (STRENGTH/RUNNING); abrir aluno / rotina; se `hasDetailedSession`, link para sessão |
 
 Badge de modalidade nos propostos: **Musculação** vs **Corrida** (+ `runType`).
 
@@ -88,7 +88,11 @@ Vêm do plano, não são aulas.
 - `scheduleSource: "DATE"` → data fixa (`scheduledDate`).
 - `scheduleSource: "WEEKDAY"` → recorrência semanal (`scheduledWeekday`).
 - Musculação **sem** agenda **não** aparece.
-- `hasCompletedStrengthSession`: true se o aluno já enviou sessão de força daquele `workoutId` naquele dia local.
+- `isCompleted`: check rápido **ou** sessão detalhada naquele dia (força e corrida).
+- `completionId`: usar em DELETE para desmarcar o check.
+- `hasDetailedSession`: existe execução detalhada (séries/pace) no dia.
+
+**Check rápido:** ver [`spec-front-workout-completions-v1.md`](./spec-front-workout-completions-v1.md).
 
 Copy: “Treino do plano” / “Proposto”, nunca “aula”.
 
@@ -96,7 +100,7 @@ Deep-links sugeridos:
 
 - aluno → tela do aluno
 - rotina → `GET /routines/{routineId}` / editor
-- execução → `GET /students/{id}/workout-sessions` filtrado no cliente
+- execução detalhada → sessões do aluno quando `hasDetailedSession`
 
 ---
 

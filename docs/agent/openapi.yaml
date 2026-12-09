@@ -746,6 +746,88 @@ paths:
       summary: "Cancel an in-person class (soft cancel, idempotent)"
       tags:
         - Calendar
+  /v1/me/workout-completions:
+    post:
+      operationId: WorkoutCompletionsController_markOwn
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MarkWorkoutCompletionDto"
+      responses:
+        200:
+          description: Completion already existed (updated)
+        201:
+          description: Completion created
+      security:
+        - bearer: []
+      summary: "Quick-check a STRENGTH or RUNNING workout as done for a calendar day (trainee)"
+      tags:
+        - Workout Completions
+  /v1/me/workout-completions/{id}:
+    delete:
+      operationId: WorkoutCompletionsController_unmarkOwn
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Completion deleted
+      security:
+        - bearer: []
+      summary: "Remove a quick-check completion (trainee)"
+      tags:
+        - Workout Completions
+  /v1/students/{id}/workout-completions:
+    post:
+      operationId: WorkoutCompletionsController_markForStudent
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MarkWorkoutCompletionDto"
+      responses:
+        201:
+          description: Completion created
+      security:
+        - bearer: []
+      summary: "Quick-check a linked student workout as done for a calendar day (personal)"
+      tags:
+        - Workout Completions
+  /v1/students/{studentId}/workout-completions/{id}:
+    delete:
+      operationId: WorkoutCompletionsController_unmarkForStudent
+      parameters:
+        - name: studentId
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Completion deleted
+      security:
+        - bearer: []
+      summary: "Remove a student quick-check completion (personal)"
+      tags:
+        - Workout Completions
   /v1/exercises:
     get:
       operationId: ExercisesController_list
@@ -2236,6 +2318,23 @@ components:
           type: object
           maxLength: 2000
           nullable: true
+    MarkWorkoutCompletionDto:
+      type: object
+      properties:
+        workoutId:
+          type: string
+          format: uuid
+        completedOn:
+          type: string
+          description: "Local calendar day YYYY-MM-DD"
+          example: "2026-12-09"
+        notes:
+          type: object
+          maxLength: 500
+          nullable: true
+      required:
+        - workoutId
+        - completedOn
     ExerciseMuscleInputDto:
       type: object
       properties:

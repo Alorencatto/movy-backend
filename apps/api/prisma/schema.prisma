@@ -223,6 +223,8 @@ model User {
   syncJobs            SyncJob[]
   inPersonClassesAsTrainer InPersonClass[] @relation("InPersonClassTrainer")
   inPersonClassesAsStudent InPersonClass[] @relation("InPersonClassStudent")
+  workoutCompletionsAsTrainee WorkoutCompletion[] @relation("WorkoutCompletionTrainee")
+  workoutCompletionsMarked    WorkoutCompletion[] @relation("WorkoutCompletionMarkedBy")
 
   @@index([avatarMediaId], map: "idx_users_avatar_media")
   @@map("users")
@@ -415,13 +417,37 @@ model Workout {
   createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  routine   Routine           @relation(fields: [routineId], references: [id], onDelete: Cascade)
-  exercises WorkoutExercise[]
-  segments  WorkoutSegment[]
-  sessions  WorkoutSession[]
+  routine      Routine             @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  exercises    WorkoutExercise[]
+  segments     WorkoutSegment[]
+  sessions     WorkoutSession[]
+  completions  WorkoutCompletion[]
 
   @@unique([routineId, position], map: "uq_workouts_routine_position")
   @@map("workouts")
+}
+
+/// Lightweight "check done" for a workout on a calendar day (STRENGTH or RUNNING).
+/// Detailed sessions from devices/apps remain separate (WorkoutSession / SessionRun).
+model WorkoutCompletion {
+  id          String   @id @default(uuid()) @db.Uuid
+  traineeId   String   @map("trainee_id") @db.Uuid
+  workoutId   String   @map("workout_id") @db.Uuid
+  /// Local calendar day (YYYY-MM-DD) for which the workout was marked done.
+  completedOn DateTime @map("completed_on") @db.Date
+  markedById  String   @map("marked_by_id") @db.Uuid
+  notes       String?  @db.VarChar(500)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  trainee  User    @relation("WorkoutCompletionTrainee", fields: [traineeId], references: [id], onDelete: Cascade)
+  workout  Workout @relation(fields: [workoutId], references: [id], onDelete: Cascade)
+  markedBy User    @relation("WorkoutCompletionMarkedBy", fields: [markedById], references: [id], onDelete: Cascade)
+
+  @@unique([traineeId, workoutId, completedOn], map: "uq_workout_completions_day")
+  @@index([traineeId, completedOn], map: "idx_workout_completions_trainee_day")
+  @@index([workoutId, completedOn], map: "idx_workout_completions_workout_day")
+  @@map("workout_completions")
 }
 
 model WorkoutSegment {

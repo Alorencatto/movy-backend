@@ -1056,7 +1056,34 @@ export interface CalendarProposedWorkout {
   scheduleSource: 'DATE' | 'WEEKDAY';
   scheduledDate: string | null;
   scheduledWeekday: WorkoutWeekday | null;
+  /** Quick-check or detailed session for that day. */
+  isCompleted: boolean;
+  /** Detailed WorkoutSession exists for that day. */
+  hasDetailedSession: boolean;
+  /** Quick-check id when present (use for DELETE). */
+  completionId: UUID | null;
+  /** @deprecated Prefer isCompleted. */
   hasCompletedStrengthSession: boolean;
+}
+
+export interface MarkWorkoutCompletionRequest {
+  workoutId: UUID;
+  /** YYYY-MM-DD */
+  completedOn: string;
+  notes?: string | null;
+}
+
+export interface WorkoutCompletionView {
+  id: UUID;
+  traineeId: UUID;
+  workoutId: UUID;
+  workoutName: string;
+  modality: WorkoutModality;
+  completedOn: string;
+  markedById: UUID;
+  notes: string | null;
+  createdAt: ISODateString;
+  updatedAt: ISODateString;
 }
 
 export interface CalendarDayView {

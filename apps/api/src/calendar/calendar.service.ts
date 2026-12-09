@@ -280,7 +280,7 @@ export class CalendarService {
     const studentIds = activeLinks.map((l) => l.studentId);
     const studentById = new Map(activeLinks.map((l) => [l.studentId, l.student]));
 
-    const [classes, routines, sessions] = await Promise.all([
+    const [classes, routines, sessions, completions] = await Promise.all([
       this.prisma.inPersonClass.findMany({
         where: {
           trainerId,
@@ -351,14 +351,37 @@ export class CalendarService {
               startedAt: true,
             },
           }),
+      studentIds.length === 0
+        ? Promise.resolve([])
+        : this.prisma.workoutCompletion.findMany({
+            where: {
+              traineeId: { in: studentIds },
+              completedOn: {
+                gte: new Date(`${fromYmd}T00:00:00.000Z`),
+                lte: new Date(`${toYmd}T00:00:00.000Z`),
+              },
+            },
+            select: {
+              id: true,
+              traineeId: true,
+              workoutId: true,
+              completedOn: true,
+            },
+          }),
     ]);
 
-    const completedKeys = new Set(
+    const detailedKeys = new Set(
       sessions.map((s) => {
         const localDate = formatYmdInTimeZone(s.startedAt, timezone);
         return `${s.traineeId}:${s.workoutId}:${localDate}`;
       }),
     );
+
+    const completionByKey = new Map<string, string>();
+    for (const c of completions) {
+      const ymd = c.completedOn.toISOString().slice(0, 10);
+      completionByKey.set(`${c.traineeId}:${c.workoutId}:${ymd}`, c.id);
+    }
 
     type Proposed = {
       studentId: string;
@@ -373,7 +396,54 @@ export class CalendarService {
       scheduleSource: 'DATE' | 'WEEKDAY';
       scheduledDate: string | null;
       scheduledWeekday: WorkoutWeekday | null;
+      /** Quick-check or detailed session for that day. */
+      isCompleted: boolean;
+      /** Detailed WorkoutSession (sets / run metrics) exists for that day. */
+      hasDetailedSession: boolean;
+      /** Present when a quick-check completion exists. */
+      completionId: string | null;
+      /** @deprecated Prefer isCompleted. */
       hasCompletedStrengthSession: boolean;
+    };
+
+    const buildProposed = (
+      student: { id: string; name: string },
+      avatar: ReturnType<MediaService['buildAvatarView']>,
+      routine: { id: string; name: string },
+      workout: {
+        id: string;
+        name: string;
+        modality: string;
+        runType: string | null;
+        scheduledWeekday: string | null;
+      },
+      ymd: string,
+      scheduleSource: 'DATE' | 'WEEKDAY',
+      scheduledDate: string | null,
+      scheduledWeekday: WorkoutWeekday | null,
+    ): Proposed => {
+      const key = `${student.id}:${workout.id}:${ymd}`;
+      const completionId = completionByKey.get(key) ?? null;
+      const hasDetailedSession = detailedKeys.has(key);
+      const isCompleted = Boolean(completionId) || hasDetailedSession;
+      return {
+        studentId: student.id,
+        studentName: student.name,
+        studentAvatar: avatar,
+        routineId: routine.id,
+        routineName: routine.name,
+        workoutId: workout.id,
+        workoutName: workout.name,
+        modality: workout.modality,
+        runType: workout.runType,
+        scheduleSource,
+        scheduledDate,
+        scheduledWeekday,
+        isCompleted,
+        hasDetailedSession,
+        completionId,
+        hasCompletedStrengthSession: workout.modality === 'STRENGTH' && isCompleted,
+      };
     };
 
     const proposedByDate = new Map<string, Proposed[]>();
@@ -394,46 +464,27 @@ export class CalendarService {
         if (workout.scheduledDate) {
           const ymd = workout.scheduledDate.toISOString().slice(0, 10);
           if (!proposedByDate.has(ymd)) continue;
-          proposedByDate.get(ymd)!.push({
-            studentId: student.id,
-            studentName: student.name,
-            studentAvatar: avatar,
-            routineId: routine.id,
-            routineName: routine.name,
-            workoutId: workout.id,
-            workoutName: workout.name,
-            modality: workout.modality,
-            runType: workout.runType,
-            scheduleSource: 'DATE',
-            scheduledDate: ymd,
-            scheduledWeekday: null,
-            hasCompletedStrengthSession:
-              workout.modality === 'STRENGTH' &&
-              completedKeys.has(`${student.id}:${workout.id}:${ymd}`),
-          });
+          proposedByDate.get(ymd)!.push(
+            buildProposed(student, avatar, routine, workout, ymd, 'DATE', ymd, null),
+          );
           continue;
         }
 
         if (workout.scheduledWeekday) {
           for (const d of days) {
             if (weekdayByDate.get(d) !== workout.scheduledWeekday) continue;
-            proposedByDate.get(d)!.push({
-              studentId: student.id,
-              studentName: student.name,
-              studentAvatar: avatar,
-              routineId: routine.id,
-              routineName: routine.name,
-              workoutId: workout.id,
-              workoutName: workout.name,
-              modality: workout.modality,
-              runType: workout.runType,
-              scheduleSource: 'WEEKDAY',
-              scheduledDate: null,
-              scheduledWeekday: workout.scheduledWeekday as WorkoutWeekday,
-              hasCompletedStrengthSession:
-                workout.modality === 'STRENGTH' &&
-                completedKeys.has(`${student.id}:${workout.id}:${d}`),
-            });
+            proposedByDate.get(d)!.push(
+              buildProposed(
+                student,
+                avatar,
+                routine,
+                workout,
+                d,
+                'WEEKDAY',
+                null,
+                workout.scheduledWeekday as WorkoutWeekday,
+              ),
+            );
           }
         }
       }

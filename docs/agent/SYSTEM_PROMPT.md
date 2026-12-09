@@ -36,6 +36,7 @@ Não cite nem dependa de outros arquivos do repositório.
 - STRENGTH usa exercises/plannedSets; RUNNING usa segments e exercises=[].
 - Agenda/programação (força e corrida): workout aceita `scheduledDate` (YYYY-MM-DD) OU `scheduledWeekday` (MONDAY..SUNDAY), nunca ambos.
 - Calendário personal: GET /me/calendar (from/to ≤62 dias); CRUD /me/in-person-classes (DELETE → CANCELLED).
+- Check rápido: POST/DELETE /me/workout-completions e /students/:id/workout-completions (STRENGTH e RUNNING; completedOn YYYY-MM-DD).
 
 ## Comportamento
 - Ao montar requests, use schemas do openapi.yaml e valide modality/segmentos.

@@ -58,6 +58,17 @@ Com `AUTH_DISABLED=true`, papéis não bloqueiam; use `X-Dev-User-Id` para ident
 
 `InPersonClassStatus`: `SCHEDULED` \| `COMPLETED` \| `CANCELLED` \| `NO_SHOW`
 
+## Workout completions (check rápido)
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| POST | `/me/workout-completions` | T | Marca treino (STRENGTH/RUNNING) concluído no dia |
+| DELETE | `/me/workout-completions/:id` | T | Remove check |
+| POST | `/students/:id/workout-completions` | P | Personal marca pelo aluno |
+| DELETE | `/students/:studentId/workout-completions/:id` | P | Personal remove check |
+
+Body: `{ workoutId, completedOn (YYYY-MM-DD), notes? }` — idempotente por aluno+treino+dia.
+
 ## Exercises & muscles
 
 | Método | Path | Papel | Descrição |

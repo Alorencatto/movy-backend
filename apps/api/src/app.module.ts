@@ -24,6 +24,7 @@ import { RoutinesModule } from './routines/routines.module';
 import { RunsModule } from './runs/runs.module';
 import { SharingModule } from './sharing/sharing.module';
 import { UsersModule } from './users/users.module';
+import { WorkoutCompletionsModule } from './workout-completions/workout-completions.module';
 import { WorkoutSessionsModule } from './workout-sessions/workout-sessions.module';
 
 @Module({
@@ -49,6 +50,7 @@ import { WorkoutSessionsModule } from './workout-sessions/workout-sessions.modul
     UsersModule,
     RelationshipsModule,
     CalendarModule,
+    WorkoutCompletionsModule,
     ExercisesModule,
     MediaModule,
     RoutinesModule,

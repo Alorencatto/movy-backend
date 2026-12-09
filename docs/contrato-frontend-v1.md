@@ -745,6 +745,10 @@ interface PublicRoutine {
 | GET | `/me/in-person-classes/{id}` | Bearer | PERSONAL | Detalhe da aula |
 | PATCH | `/me/in-person-classes/{id}` | Bearer | PERSONAL | Edita aula / status |
 | DELETE | `/me/in-person-classes/{id}` | Bearer | PERSONAL | Cancela aula (`CANCELLED`) |
+| POST | `/me/workout-completions` | Bearer | qualquer | Check rápido de treino (aluno) |
+| DELETE | `/me/workout-completions/{id}` | Bearer | qualquer | Remove check (aluno) |
+| POST | `/students/{id}/workout-completions` | Bearer | PERSONAL | Check rápido pelo personal |
+| DELETE | `/students/{studentId}/workout-completions/{id}` | Bearer | PERSONAL | Remove check (personal) |
 | GET | `/muscles` | Bearer | qualquer | Catálogo de músculos |
 | GET | `/exercises` | Bearer | qualquer | Busca exercícios |
 | POST | `/exercises` | Bearer | qualquer | Cria exercício privado |
@@ -1053,9 +1057,17 @@ Query obrigatória: `from`, `to` (`YYYY-MM-DD`). Janela máxima **62 dias**.
 **Resposta 200:** `TrainerCalendarResponse` — dias no timezone do personal, cada um com:
 
 - `inPersonClasses` (omite `CANCELLED`)
-- `proposedWorkouts` de rotinas `ACTIVE`/`ASSIGNED` do personal com `scheduledDate` ou `scheduledWeekday` no intervalo; inclui `hasCompletedStrengthSession` para força
+- `proposedWorkouts` de rotinas `ACTIVE`/`ASSIGNED` do personal com `scheduledDate` ou `scheduledWeekday` no intervalo
 
 Musculação sem agenda **não** entra em `proposedWorkouts`.
+
+Em cada proposto: `isCompleted`, `hasDetailedSession`, `completionId` (check rápido; STRENGTH e RUNNING).
+
+#### Check rápido — `POST /me/workout-completions` / `POST /students/{id}/workout-completions`
+
+Body: `{ workoutId, completedOn: "YYYY-MM-DD", notes? }`. STRENGTH ou RUNNING. Idempotente. Spec: [`spec-front-workout-completions-v1.md`](./spec-front-workout-completions-v1.md).
+
+DELETE correspondente remove o check.
 
 #### `POST /me/in-person-classes` — Bearer + `PERSONAL`
 
