@@ -252,6 +252,11 @@ type PlannedSetType = 'WORK' | 'WARMUP' | 'DROP';
 
 type WorkoutSessionStatus = 'COMPLETED';          // único status existente hoje
 
+type InPersonClassStatus = 'SCHEDULED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
+
+type WorkoutWeekday =
+  | 'MONDAY' | 'TUESDAY' | 'WEDNESDAY' | 'THURSDAY' | 'FRIDAY' | 'SATURDAY' | 'SUNDAY';
+
 type LinkStatus = 'ACTIVE' | 'ENDED';
 ```
 
@@ -510,7 +515,7 @@ interface RoutineDetail {
 
 > `RoutineDetail` não traz músculos, mídia, nome do autor nem nome do aluno. Para a tela de execução, use o **offline package**, que traz o exercício mais completo.
 >
-> Treinos `RUNNING` usam `segments` (com `REPEAT_GROUP` aninhando folhas). Treinos `STRENGTH` usam `exercises`/`plannedSets` como antes. Execução de corrida (Strava) fica fora desta versão — a API só prescreve.
+> Treinos `RUNNING` usam `segments` (com `REPEAT_GROUP` aninhando folhas). Treinos `STRENGTH` usam `exercises`/`plannedSets` como antes. Execução de corrida: `POST /me/run-sessions` e integração Strava — ver [`docs/spec-strava-integracao-v1.md`](./spec-strava-integracao-v1.md).
 
 ### 3.5 Execução e sessões
 
@@ -734,6 +739,12 @@ interface PublicRoutine {
 | DELETE | `/invitations/{id}` | Bearer | PERSONAL | Revoga convite |
 | GET | `/students/{id}` | Bearer | PERSONAL | Resumo do aluno |
 | DELETE | `/students/{id}/link` | Bearer | qualquer | Encerra vínculo |
+| GET | `/me/calendar` | Bearer | PERSONAL | Calendário agregado (aulas + treinos propostos) |
+| POST | `/me/in-person-classes` | Bearer | PERSONAL | Agenda aula presencial |
+| GET | `/me/in-person-classes` | Bearer | PERSONAL | Lista aulas no intervalo |
+| GET | `/me/in-person-classes/{id}` | Bearer | PERSONAL | Detalhe da aula |
+| PATCH | `/me/in-person-classes/{id}` | Bearer | PERSONAL | Edita aula / status |
+| DELETE | `/me/in-person-classes/{id}` | Bearer | PERSONAL | Cancela aula (`CANCELLED`) |
 | GET | `/muscles` | Bearer | qualquer | Catálogo de músculos |
 | GET | `/exercises` | Bearer | qualquer | Busca exercícios |
 | POST | `/exercises` | Bearer | qualquer | Cria exercício privado |
@@ -1030,6 +1041,38 @@ O `{id}` é o **outro lado do vínculo**:
 - Encerrar o vínculo faz o personal perder acesso imediato a perfil, rotinas e sessões do aluno.
 - O aluno mantém suas sessões registradas.
 - Rotinas autorais do personal deixam de ficar disponíveis para o aluno.
+
+### 4.4b Calendário do personal
+
+Spec de UI: [`spec-front-calendario-personal-v1.md`](./spec-front-calendario-personal-v1.md).
+
+#### `GET /me/calendar` — Bearer + `PERSONAL`
+
+Query obrigatória: `from`, `to` (`YYYY-MM-DD`). Janela máxima **62 dias**.
+
+**Resposta 200:** `TrainerCalendarResponse` — dias no timezone do personal, cada um com:
+
+- `inPersonClasses` (omite `CANCELLED`)
+- `proposedWorkouts` de rotinas `ACTIVE`/`ASSIGNED` do personal com `scheduledDate` ou `scheduledWeekday` no intervalo; inclui `hasCompletedStrengthSession` para força
+
+Musculação sem agenda **não** entra em `proposedWorkouts`.
+
+#### `POST /me/in-person-classes` — Bearer + `PERSONAL`
+
+Body: `studentId`, `startsAt`, `endsAt` (obrigatórios); `title`, `location`, `notes` opcionais. Duração ≤ 8h. Exige vínculo ACTIVE (`404` caso contrário).
+
+**Resposta 201:** `InPersonClassView`.
+
+#### `GET /me/in-person-classes` — Bearer + `PERSONAL`
+
+Query: `from`, `to` (obrigatórios, máx. 366 dias); `studentId?`, `status?`, `limit`, `cursor`.
+
+**Resposta 200:** `PaginatedResponse<InPersonClassView>`.
+
+#### `GET|PATCH|DELETE /me/in-person-classes/{id}` — Bearer + `PERSONAL`
+
+- PATCH: ao menos um campo; pode mudar status (`SCHEDULED`/`COMPLETED`/`CANCELLED`/`NO_SHOW`).
+- DELETE: soft cancel → `CANCELLED` (idempotente).
 
 ---
 

@@ -133,6 +133,60 @@ enum HealthMetricSource {
   MANUAL
 }
 
+enum ExternalProvider {
+  STRAVA
+  COROS
+}
+
+enum ExternalActivityStatus {
+  ACTIVE
+  DELETED
+}
+
+enum ActivityMatchStatus {
+  UNMATCHED
+  SUGGESTED
+  MATCHED
+  IGNORED
+}
+
+enum RunExecutionSource {
+  APP
+  MANUAL
+  STRAVA
+}
+
+enum SyncJobType {
+  BACKFILL_ACTIVITIES
+  IMPORT_ACTIVITY
+  DELETE_ACTIVITY
+  REFRESH_TOKEN
+  REVOKE_CONNECTION
+}
+
+enum SyncJobStatus {
+  PENDING
+  RUNNING
+  DONE
+  FAILED
+  DEAD
+}
+
+enum WebhookEventStatus {
+  RECEIVED
+  PROCESSING
+  PROCESSED
+  IGNORED
+  FAILED
+}
+
+enum InPersonClassStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
 model User {
   id            String     @id @default(uuid()) @db.Uuid
   name          String     @db.VarChar(120)
@@ -140,6 +194,7 @@ model User {
   passwordHash  String     @map("password_hash") @db.Text
   status        UserStatus @default(ACTIVE)
   avatarMediaId String?    @map("avatar_media_id") @db.Uuid
+  timezone      String     @default("America/Sao_Paulo") @db.VarChar(64)
   createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -162,9 +217,37 @@ model User {
   chatThreadsStudent  ChatThread[]         @relation("ChatThreadStudent")
   chatMessages        ChatMessage[]        @relation("ChatMessageSender")
   healthMetricSamples HealthMetricSample[]
+  stravaConnection    StravaConnection?
+  externalActivities  ExternalActivity[]
+  oauthStates         OauthState[]
+  syncJobs            SyncJob[]
+  inPersonClassesAsTrainer InPersonClass[] @relation("InPersonClassTrainer")
+  inPersonClassesAsStudent InPersonClass[] @relation("InPersonClassStudent")
 
   @@index([avatarMediaId], map: "idx_users_avatar_media")
   @@map("users")
+}
+
+model InPersonClass {
+  id        String               @id @default(uuid()) @db.Uuid
+  trainerId String               @map("trainer_id") @db.Uuid
+  studentId String               @map("student_id") @db.Uuid
+  startsAt  DateTime             @map("starts_at") @db.Timestamptz(6)
+  endsAt    DateTime             @map("ends_at") @db.Timestamptz(6)
+  status    InPersonClassStatus  @default(SCHEDULED)
+  title     String?              @db.VarChar(150)
+  location  String?              @db.VarChar(200)
+  notes     String?              @db.VarChar(2000)
+  createdAt DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  trainer User @relation("InPersonClassTrainer", fields: [trainerId], references: [id], onDelete: Cascade)
+  student User @relation("InPersonClassStudent", fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([trainerId, startsAt], map: "idx_in_person_classes_trainer_starts")
+  @@index([studentId, startsAt], map: "idx_in_person_classes_student_starts")
+  @@index([trainerId, status], map: "idx_in_person_classes_trainer_status")
+  @@map("in_person_classes")
 }
 
 model UserRoleAssignment {
@@ -356,9 +439,10 @@ model WorkoutSegment {
   createdAt               DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  workout  Workout          @relation(fields: [workoutId], references: [id], onDelete: Cascade)
-  parent   WorkoutSegment?  @relation("SegmentTree", fields: [parentId], references: [id], onDelete: Cascade)
-  children WorkoutSegment[] @relation("SegmentTree")
+  workout    Workout             @relation(fields: [workoutId], references: [id], onDelete: Cascade)
+  parent     WorkoutSegment?     @relation("SegmentTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children   WorkoutSegment[]    @relation("SegmentTree")
+  runTargets SessionRunSegment[] @relation("RunSegmentTarget")
 
   // Sibling uniqueness for root (parent_id IS NULL) and nested segments is enforced
   // via partial unique indexes in the migration SQL (Postgres NULL semantics).
@@ -410,12 +494,14 @@ model WorkoutSession {
   workoutId           String?              @map("workout_id") @db.Uuid
   routineRevision     Int?                 @map("routine_revision")
   workoutNameSnapshot String               @map("workout_name_snapshot") @db.VarChar(150)
+  modality            WorkoutModality      @default(STRENGTH)
   startedAt           DateTime             @map("started_at") @db.Timestamptz(6)
   finishedAt          DateTime             @map("finished_at") @db.Timestamptz(6)
   status              WorkoutSessionStatus @default(COMPLETED)
   feedback            String?              @db.Text
   requestHash         String               @map("request_hash") @db.VarChar(64)
   editedAt            DateTime?            @map("edited_at") @db.Timestamptz(6)
+  runDataRemovedAt    DateTime?            @map("run_data_removed_at") @db.Timestamptz(6)
   createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -424,6 +510,8 @@ model WorkoutSession {
   workout             Workout?             @relation(fields: [workoutId], references: [id], onDelete: SetNull)
   exercises           SessionExercise[]
   healthMetricSamples HealthMetricSample[]
+  runData             SessionRun?
+  matchedActivities   ExternalActivity[]   @relation("ActivitySession")
 
   @@index([traineeId, startedAt(sort: Desc)], map: "idx_workout_sessions_trainee_started")
   @@map("workout_sessions")
@@ -582,4 +670,185 @@ model HealthMetricSample {
   @@index([sessionId], map: "idx_health_metrics_session")
   @@index([traineeId, recordedAt(sort: Desc)], map: "idx_health_metrics_trainee_recorded")
   @@map("health_metric_samples")
+}
+
+model OauthState {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  provider  String    @db.VarChar(32)
+  stateHash String    @unique @map("state_hash") @db.VarChar(64)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, provider], map: "idx_oauth_states_user_provider")
+  @@map("oauth_states")
+}
+
+model StravaConnection {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @unique @map("user_id") @db.Uuid
+  athleteId        BigInt    @unique @map("athlete_id")
+  accessTokenEnc   String    @map("access_token_enc") @db.Text
+  refreshTokenEnc  String    @map("refresh_token_enc") @db.Text
+  tokenExpiresAt   DateTime  @map("token_expires_at") @db.Timestamptz(6)
+  keyVersion       Int       @default(1) @map("key_version")
+  scope            String    @db.VarChar(255)
+  consentAt        DateTime  @map("consent_at") @db.Timestamptz(6)
+  consentPolicyVer String    @map("consent_policy_version") @db.VarChar(32)
+  lastSyncAt       DateTime? @map("last_sync_at") @db.Timestamptz(6)
+  lastWebhookAt    DateTime? @map("last_webhook_at") @db.Timestamptz(6)
+  lastSyncError    String?   @map("last_sync_error") @db.VarChar(500)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activities ExternalActivity[]
+
+  @@index([revokedAt], map: "idx_strava_connections_revoked")
+  @@map("strava_connections")
+}
+
+model ExternalActivity {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  userId             String                 @map("user_id") @db.Uuid
+  provider           ExternalProvider       @default(STRAVA)
+  providerActivityId String                 @map("provider_activity_id") @db.VarChar(64)
+  sportType          String                 @map("sport_type") @db.VarChar(40)
+  name               String                 @db.VarChar(255)
+  startedAt          DateTime               @map("started_at") @db.Timestamptz(6)
+  elapsedSeconds     Int                    @map("elapsed_seconds")
+  movingSeconds      Int                    @map("moving_seconds")
+  distanceMeters     Int                    @map("distance_meters")
+  elevationGainM     Int?                   @map("elevation_gain_m")
+  avgSpeedMps        Float?                 @map("avg_speed_mps")
+  maxSpeedMps        Float?                 @map("max_speed_mps")
+  avgHeartRate       Int?                   @map("avg_heart_rate")
+  maxHeartRate       Int?                   @map("max_heart_rate")
+  avgCadence         Int?                   @map("avg_cadence")
+  calories           Int?
+  isManual           Boolean                @default(false) @map("is_manual")
+  visibility         String?                @db.VarChar(24)
+  splits             Json
+  status             ExternalActivityStatus @default(ACTIVE)
+  matchStatus        ActivityMatchStatus    @default(UNMATCHED)
+  matchConfidence    Int?                   @map("match_confidence")
+  matchedSessionId   String?                @map("matched_session_id") @db.Uuid
+  connectionId       String?                @map("connection_id") @db.Uuid
+  fetchedAt          DateTime               @map("fetched_at") @db.Timestamptz(6)
+  createdAt          DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session          WorkoutSession?   @relation("ActivitySession", fields: [matchedSessionId], references: [id], onDelete: SetNull)
+  connection       StravaConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  sessionRun       SessionRun?
+
+  @@unique([userId, provider, providerActivityId], map: "uq_external_activities_user_provider_activity")
+  @@index([userId, status, startedAt(sort: Desc)], map: "idx_external_activities_user_status_started")
+  @@index([matchedSessionId], map: "idx_external_activities_session")
+  @@map("external_activities")
+}
+
+model SessionRun {
+  id                 String             @id @default(uuid()) @db.Uuid
+  sessionId          String             @unique @map("session_id") @db.Uuid
+  source             RunExecutionSource
+  externalActivityId String?            @unique @map("external_activity_id") @db.Uuid
+  distanceMeters     Int                @map("distance_meters")
+  movingSeconds      Int                @map("moving_seconds")
+  elapsedSeconds     Int                @map("elapsed_seconds")
+  avgPaceSecPerKm    Int?               @map("avg_pace_sec_per_km")
+  bestPaceSecPerKm   Int?               @map("best_pace_sec_per_km")
+  avgHeartRate       Int?               @map("avg_heart_rate")
+  maxHeartRate       Int?               @map("max_heart_rate")
+  elevationGainM     Int?               @map("elevation_gain_m")
+  calories           Int?
+  dataRemovedAt      DateTime?          @map("data_removed_at") @db.Timestamptz(6)
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  session          WorkoutSession      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  externalActivity ExternalActivity?   @relation(fields: [externalActivityId], references: [id], onDelete: SetNull)
+  segments         SessionRunSegment[]
+
+  @@map("session_runs")
+}
+
+model SessionRunSegment {
+  id              String  @id @default(uuid()) @db.Uuid
+  sessionRunId    String  @map("session_run_id") @db.Uuid
+  position        Int
+  kind            String  @db.VarChar(24)
+  targetSegmentId String? @map("target_segment_id") @db.Uuid
+  distanceMeters  Int?    @map("distance_meters")
+  durationSeconds Int?    @map("duration_seconds")
+  avgPaceSecPerKm Int?    @map("avg_pace_sec_per_km")
+  avgHeartRate    Int?    @map("avg_heart_rate")
+  maxHeartRate    Int?    @map("max_heart_rate")
+  elevationGainM  Int?    @map("elevation_gain_m")
+
+  sessionRun    SessionRun      @relation(fields: [sessionRunId], references: [id], onDelete: Cascade)
+  targetSegment WorkoutSegment? @relation("RunSegmentTarget", fields: [targetSegmentId], references: [id], onDelete: SetNull)
+
+  @@unique([sessionRunId, position], map: "uq_session_run_segments_position")
+  @@map("session_run_segments")
+}
+
+model StravaWebhookEvent {
+  id             String             @id @default(uuid()) @db.Uuid
+  objectType     String             @map("object_type") @db.VarChar(16)
+  objectId       String             @map("object_id") @db.VarChar(64)
+  aspectType     String             @map("aspect_type") @db.VarChar(16)
+  ownerId        String             @map("owner_id") @db.VarChar(64)
+  subscriptionId String?            @map("subscription_id") @db.VarChar(32)
+  eventTime      DateTime           @map("event_time") @db.Timestamptz(6)
+  payload        Json
+  status         WebhookEventStatus @default(RECEIVED)
+  attempts       Int                @default(0)
+  lastError      String?            @map("last_error") @db.VarChar(500)
+  receivedAt     DateTime           @default(now()) @map("received_at") @db.Timestamptz(6)
+  processedAt    DateTime?          @map("processed_at") @db.Timestamptz(6)
+
+  @@unique([objectType, objectId, aspectType, eventTime], map: "uq_webhook_event_dedupe")
+  @@index([status, receivedAt], map: "idx_webhook_events_status_received")
+  @@map("strava_webhook_events")
+}
+
+model SyncJob {
+  id        String        @id @default(uuid()) @db.Uuid
+  type      SyncJobType
+  userId    String        @map("user_id") @db.Uuid
+  payload   Json
+  status    SyncJobStatus @default(PENDING)
+  runAfter  DateTime      @default(now()) @map("run_after") @db.Timestamptz(6)
+  attempts  Int           @default(0)
+  lastError String?       @map("last_error") @db.VarChar(500)
+  lockedAt  DateTime?     @map("locked_at") @db.Timestamptz(6)
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, runAfter], map: "idx_sync_jobs_status_run_after")
+  @@index([userId, type, status], map: "idx_sync_jobs_user_type_status")
+  @@map("sync_jobs")
+}
+
+model StravaApiQuota {
+  id            String   @id @default("00000000-0000-0000-0000-000000000001") @db.Uuid
+  shortResetAt  DateTime @map("short_reset_at") @db.Timestamptz(6)
+  shortUsed     Int      @default(0) @map("short_used")
+  shortLimit    Int      @default(100) @map("short_limit")
+  dailyResetAt  DateTime @map("daily_reset_at") @db.Timestamptz(6)
+  dailyUsed     Int      @default(0) @map("daily_used")
+  dailyLimit    Int      @default(1000) @map("daily_limit")
+  readShortUsed Int      @default(0) @map("read_short_used")
+  readDailyUsed Int      @default(0) @map("read_daily_used")
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("strava_api_quota")
 }

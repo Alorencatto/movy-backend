@@ -3,6 +3,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuthModule } from './auth/auth.module';
+import { CalendarModule } from './calendar/calendar.module';
 import { ChatModule } from './chat/chat.module';
 import { JwtAuthGuard } from './common/auth/jwt-auth.guard';
 import { RolesGuard } from './common/auth/roles.guard';
@@ -15,10 +16,12 @@ import { ExercisesModule } from './exercises/exercises.module';
 import { HealthMetricsModule } from './health-metrics/health-metrics.module';
 import { HealthModule } from './health/health.module';
 import { HistoryModule } from './history/history.module';
+import { StravaModule } from './integrations/strava/strava.module';
 import { MediaModule } from './media/media.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { RelationshipsModule } from './relationships/relationships.module';
 import { RoutinesModule } from './routines/routines.module';
+import { RunsModule } from './runs/runs.module';
 import { SharingModule } from './sharing/sharing.module';
 import { UsersModule } from './users/users.module';
 import { WorkoutSessionsModule } from './workout-sessions/workout-sessions.module';
@@ -45,10 +48,13 @@ import { WorkoutSessionsModule } from './workout-sessions/workout-sessions.modul
     AuthModule,
     UsersModule,
     RelationshipsModule,
+    CalendarModule,
     ExercisesModule,
     MediaModule,
     RoutinesModule,
     WorkoutSessionsModule,
+    RunsModule,
+    StravaModule,
     HistoryModule,
     SharingModule,
     ChatModule,

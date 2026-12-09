@@ -76,6 +76,24 @@ export const envSchema = z.object({
   THROTTLE_LIMIT: z.coerce.number().int().min(1).default(120),
   AUTH_THROTTLE_LIMIT: z.coerce.number().int().min(1).default(20),
   PUBLIC_THROTTLE_LIMIT: z.coerce.number().int().min(1).default(60),
+  /** Strava OAuth + sync. Optional in development/test; required in production. */
+  STRAVA_CLIENT_ID: z.string().min(1).optional(),
+  STRAVA_CLIENT_SECRET: z.string().min(1).optional(),
+  STRAVA_REDIRECT_URI: z.string().url().optional(),
+  STRAVA_WEBHOOK_VERIFY_TOKEN: z.string().min(32).optional(),
+  STRAVA_WEBHOOK_SUBSCRIPTION_ID: z.string().min(1).optional(),
+  STRAVA_TOKEN_ENCRYPTION_KEY: z.string().min(1).optional(),
+  STRAVA_TOKEN_KEY_VERSION: z.coerce.number().int().min(1).default(1),
+  STRAVA_API_BASE_URL: z.string().url().default('https://www.strava.com/api/v3'),
+  STRAVA_OAUTH_BASE_URL: z.string().url().default('https://www.strava.com'),
+  STRAVA_BACKFILL_DAYS: z.coerce.number().int().min(1).max(365).default(90),
+  STRAVA_BACKFILL_REQUESTS_PER_TICK: z.coerce.number().int().min(1).max(100).default(20),
+  STRAVA_WORKER_SECRET: z.string().min(32).optional(),
+  STRAVA_SYNC_POLL_INTERVAL_MS: z.coerce.number().int().min(0).max(600_000).default(0),
+  STRAVA_CONSENT_POLICY_VERSION: z.string().min(1).default('2026-12-09'),
+  MOVY_APP_STRAVA_REDIRECT: z.string().min(1).default('movy://integrations/strava'),
+  /** Vercel Cron authentication secret (optional; used with x-vercel-cron). */
+  CRON_SECRET: z.string().min(1).optional(),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;
@@ -143,5 +161,31 @@ export function validateEnv(config: Record<string, unknown>): EnvConfig {
     }
   }
 
+  if (parsed.data.NODE_ENV === 'production') {
+    const missing = [
+      !parsed.data.STRAVA_CLIENT_ID ? 'STRAVA_CLIENT_ID' : null,
+      !parsed.data.STRAVA_CLIENT_SECRET ? 'STRAVA_CLIENT_SECRET' : null,
+      !parsed.data.STRAVA_REDIRECT_URI ? 'STRAVA_REDIRECT_URI' : null,
+      !parsed.data.STRAVA_WEBHOOK_VERIFY_TOKEN ? 'STRAVA_WEBHOOK_VERIFY_TOKEN' : null,
+      !parsed.data.STRAVA_TOKEN_ENCRYPTION_KEY ? 'STRAVA_TOKEN_ENCRYPTION_KEY' : null,
+      !parsed.data.STRAVA_WORKER_SECRET ? 'STRAVA_WORKER_SECRET' : null,
+    ].filter(Boolean);
+    if (missing.length > 0) {
+      throw new Error(
+        `Invalid environment configuration: ${missing.join(', ')} required in production.`,
+      );
+    }
+  }
+
   return parsed.data;
+}
+
+export function isStravaConfigured(env: EnvConfig): boolean {
+  return Boolean(
+    env.STRAVA_CLIENT_ID &&
+      env.STRAVA_CLIENT_SECRET &&
+      env.STRAVA_REDIRECT_URI &&
+      env.STRAVA_TOKEN_ENCRYPTION_KEY &&
+      env.STRAVA_WORKER_SECRET,
+  );
 }

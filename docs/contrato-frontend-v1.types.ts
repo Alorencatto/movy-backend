@@ -47,6 +47,17 @@ export type PlannedSetType = 'WORK' | 'WARMUP' | 'DROP';
 /** Único status existente hoje. */
 export type WorkoutSessionStatus = 'COMPLETED';
 
+export type InPersonClassStatus = 'SCHEDULED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
+
+export type WorkoutWeekday =
+  | 'MONDAY'
+  | 'TUESDAY'
+  | 'WEDNESDAY'
+  | 'THURSDAY'
+  | 'FRIDAY'
+  | 'SATURDAY'
+  | 'SUNDAY';
+
 /** Existe no banco, mas não é exposto nas respostas atuais. */
 export type LinkStatus = 'ACTIVE' | 'ENDED';
 
@@ -987,3 +998,78 @@ export interface HealthMetricsSessionSummaryResponse {
   sessionId: UUID;
   byType: HealthMetricTypeSummary[];
 }
+
+/* -------------------------------------------------------------------------- */
+/* Calendário do personal (aulas presenciais + treinos propostos)             */
+/* -------------------------------------------------------------------------- */
+
+export interface InPersonClassStudentSummary {
+  id: UUID;
+  name: string;
+  avatar: ProfileAvatarView | null;
+}
+
+export interface InPersonClassView {
+  id: UUID;
+  trainerId: UUID;
+  studentId: UUID;
+  startsAt: ISODateString;
+  endsAt: ISODateString;
+  status: InPersonClassStatus;
+  title: string | null;
+  location: string | null;
+  notes: string | null;
+  createdAt: ISODateString;
+  updatedAt: ISODateString;
+  student: InPersonClassStudentSummary;
+}
+
+export interface CreateInPersonClassRequest {
+  studentId: UUID;
+  startsAt: ISODateString;
+  endsAt: ISODateString;
+  title?: string | null;
+  location?: string | null;
+  notes?: string | null;
+}
+
+export interface PatchInPersonClassRequest {
+  studentId?: UUID;
+  startsAt?: ISODateString;
+  endsAt?: ISODateString;
+  status?: InPersonClassStatus;
+  title?: string | null;
+  location?: string | null;
+  notes?: string | null;
+}
+
+export interface CalendarProposedWorkout {
+  studentId: UUID;
+  studentName: string;
+  studentAvatar: ProfileAvatarView | null;
+  routineId: UUID;
+  routineName: string;
+  workoutId: UUID;
+  workoutName: string;
+  modality: WorkoutModality;
+  runType: RunWorkoutType | null;
+  scheduleSource: 'DATE' | 'WEEKDAY';
+  scheduledDate: string | null;
+  scheduledWeekday: WorkoutWeekday | null;
+  hasCompletedStrengthSession: boolean;
+}
+
+export interface CalendarDayView {
+  /** YYYY-MM-DD no timezone do personal. */
+  date: string;
+  inPersonClasses: InPersonClassView[];
+  proposedWorkouts: CalendarProposedWorkout[];
+}
+
+export interface TrainerCalendarResponse {
+  timezone: string;
+  from: string;
+  to: string;
+  days: CalendarDayView[];
+}
+

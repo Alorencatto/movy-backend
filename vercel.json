@@ -3,6 +3,12 @@
   "installCommand": "pnpm install",
   "outputDirectory": "public",
   "rewrites": [{ "source": "/(.*)", "destination": "/api" }],
+  "crons": [
+    {
+      "path": "/v1/internal/strava/worker",
+      "schedule": "* * * * *"
+    }
+  ],
   "functions": {
     "api/index.ts": {
       "maxDuration": 60,

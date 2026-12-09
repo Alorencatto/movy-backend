@@ -1,0 +1,79 @@
+# Especificação técnica — Integração Strava (importação de corridas)
+
+Versão 1.0 · 09/12/2026 · alvo: monorepo `grouper` (`apps/api`, NestJS 11 + Prisma 6 + Postgres/Neon, deploy Vercel)  
+Issue: [#4 Conectar com o Strava](https://github.com/Alorencatto/movy-backend/issues/4)  
+ADR: [0003-strava-run-execution.md](./decisions/0003-strava-run-execution.md)
+
+## 1. Objetivo e escopo
+
+Importar atividades de corrida do Strava para o atleta Movy, associá-las ao treino prescrito e registrar a execução real. O personal vê status de execução / adesão; métricas Strava ficam restritas ao atleta (padrão seguro §2.1).
+
+**Dentro do escopo:** OAuth 2.0 + refresh/revogação; webhook create/update/delete + desautorização; backfill + re-sync; `SessionRun`; matching; purga LGPD; camada genérica para Coros.
+
+**Fora:** upload para Strava; segmentos/leaderboards; GPS/streams persistidos; análise além de plano vs. realizado.
+
+## 2. Bloqueios
+
+1. **Disclosure (§2.1):** Strava Data só pode ser exibido ao usuário que autorizou. Implementar padrão 1: personal vê “executado” sem métricas Strava. Fase 5 de visão personal só em produção após definição legal.
+2. **Capacidade:** app novo = 1 atleta; upgrade 10; acima exige review. Iniciar review cedo.
+3. **Registro:** app em strava.com/settings/api; callback HTTPS no domínio da API; webhook porta 443.
+
+## 3. Adaptações ao repo
+
+| Spec genérica | Repo atual |
+|---|---|
+| `src/runs`, `src/integrations/strava` | `apps/api/src/runs`, `apps/api/src/integrations/strava` |
+| `WorkoutSession.userId` | `traineeId` + relação `TraineeSessions` |
+| `SyncJobType` | inclui `REVOKE_CONNECTION` |
+| timezone do atleta | `User.timezone` default `America/Sao_Paulo` |
+| `runDataRemovedAt` | coluna em `WorkoutSession` |
+
+## 4. Modelo de dados (resumo)
+
+Enums: `ExternalProvider`, `ExternalActivityStatus`, `ActivityMatchStatus`, `RunExecutionSource`, `SyncJobType` (+ `REVOKE_CONNECTION`), `SyncJobStatus`, `WebhookEventStatus`.
+
+Tabelas: `strava_connections`, `oauth_states`, `external_activities`, `session_runs`, `session_run_segments`, `strava_webhook_events`, `sync_jobs`, `strava_api_quota`.
+
+`athleteId` (BigInt) serializado sempre como string nas respostas.
+
+## 5. Arquitetura
+
+```
+apps/api/src/runs/                 → execução (sem dependência Strava)
+apps/api/src/integrations/strava/  → OAuth, API client, webhook, sync, crypto
+```
+
+Worker: `POST /v1/internal/strava/worker` + Vercel Cron minuto a minuto.
+
+## 6. Contratos HTTP (prefixo `/v1`)
+
+**Públicas:** callback OAuth, webhook GET/POST.  
+**Atleta:** `/me/integrations/strava*`, `/me/external-activities*`, `/me/run-sessions*`.  
+**Personal:** `GET /students/:id/run-sessions` filtra `source != STRAVA`.  
+**Interno:** worker com segredo.
+
+Códigos: `STRAVA_NOT_CONNECTED`, `STRAVA_REVOKED`, `STRAVA_RATE_LIMITED`, `STRAVA_ACTIVITY_NOT_FOUND`, `STRAVA_NOT_CONFIGURED`, `RUN_SESSION_ALREADY_HAS_ACTIVITY`.
+
+## 7. Matching (0–100)
+
+Data exata +40; weekday +25; ±1 dia +10; distância ±10/25/40% → +30/+20/+10; pace na faixa +20 / ±15s +10; sem outra execução no workout +10.
+
+- ≥70 + margem ≥15 → `MATCHED`
+- 45–69 ou empate → `SUGGESTED`
+- &lt;45 → `UNMATCHED`
+
+Esportes: `Run`, `TrailRun`, `VirtualRun`. Ignorar `manual=true`.
+
+## 8. LGPD
+
+Consentimento + versão; disconnect chama deauthorize + purga física de `ExternalActivity` e `SessionRun` source=STRAVA; mantém `WorkoutSession` com `runDataRemovedAt`; webhook `authorized=false` igual.
+
+## 9. Fases
+
+0 decisões/paralelo · 1 runs sem Strava · 2 OAuth · 3 webhook/import · 4 backfill/cota · 5 matching · 6 robustez.
+
+## 10. Env
+
+`STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`, `STRAVA_REDIRECT_URI`, `STRAVA_WEBHOOK_VERIFY_TOKEN`, `STRAVA_WEBHOOK_SUBSCRIPTION_ID`, `STRAVA_TOKEN_ENCRYPTION_KEY`, `STRAVA_TOKEN_KEY_VERSION`, `STRAVA_API_BASE_URL`, `STRAVA_BACKFILL_DAYS`, `STRAVA_BACKFILL_REQUESTS_PER_TICK`, `STRAVA_WORKER_SECRET`, `STRAVA_SYNC_POLL_INTERVAL_MS`, `MOVY_APP_STRAVA_REDIRECT`, `CRON_SECRET`.
+
+Em development sem chaves: rotas Strava retornam `503 STRAVA_NOT_CONFIGURED`. Em production: obrigatórias.

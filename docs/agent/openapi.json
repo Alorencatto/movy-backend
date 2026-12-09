@@ -974,6 +974,265 @@
         ]
       }
     },
+    "/v1/me/calendar": {
+      "get": {
+        "operationId": "CalendarController_getCalendar",
+        "parameters": [
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "description": "Inclusive start date YYYY-MM-DD",
+            "schema": {
+              "example": "2026-12-01",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "description": "Inclusive end date YYYY-MM-DD",
+            "schema": {
+              "example": "2026-12-31",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Calendar days in trainer timezone"
+          },
+          "400": {
+            "description": "Invalid or too large from/to window"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Aggregated trainer calendar: in-person classes + proposed workouts from ACTIVE plans",
+        "tags": [
+          "Calendar"
+        ]
+      }
+    },
+    "/v1/me/in-person-classes": {
+      "post": {
+        "operationId": "CalendarController_createInPersonClass",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInPersonClassDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "In-person class created"
+          },
+          "404": {
+            "description": "Student link not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Schedule an in-person class with a linked student",
+        "tags": [
+          "Calendar"
+        ]
+      },
+      "get": {
+        "operationId": "CalendarController_listInPersonClasses",
+        "parameters": [
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "description": "Inclusive start date YYYY-MM-DD or ISO datetime",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "description": "Inclusive end date YYYY-MM-DD or ISO datetime",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "studentId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "SCHEDULED",
+                "COMPLETED",
+                "CANCELLED",
+                "NO_SHOW"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20,
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "description": "Opaque pagination cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated in-person classes"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List in-person classes in a date range",
+        "tags": [
+          "Calendar"
+        ]
+      }
+    },
+    "/v1/me/in-person-classes/{id}": {
+      "get": {
+        "operationId": "CalendarController_getInPersonClass",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "In-person class detail"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get a single in-person class",
+        "tags": [
+          "Calendar"
+        ]
+      },
+      "patch": {
+        "operationId": "CalendarController_patchInPersonClass",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchInPersonClassDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "In-person class updated"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Update an in-person class (schedule, status, notes)",
+        "tags": [
+          "Calendar"
+        ]
+      },
+      "delete": {
+        "operationId": "CalendarController_cancelInPersonClass",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "In-person class cancelled"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Cancel an in-person class (soft cancel, idempotent)",
+        "tags": [
+          "Calendar"
+        ]
+      }
+    },
     "/v1/exercises": {
       "get": {
         "operationId": "ExercisesController_list",
@@ -2046,6 +2305,437 @@
         ]
       }
     },
+    "/v1/me/run-sessions": {
+      "post": {
+        "operationId": "RunsController_submit",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitRunSessionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Submit a completed run session (APP or MANUAL)",
+        "tags": [
+          "Run Sessions"
+        ]
+      }
+    },
+    "/v1/me/run-sessions/{id}": {
+      "get": {
+        "operationId": "RunsController_getOwn",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get own run session details",
+        "tags": [
+          "Run Sessions"
+        ]
+      }
+    },
+    "/v1/students/{id}/run-sessions": {
+      "get": {
+        "operationId": "RunsController_listStudent",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List student run sessions (excludes STRAVA-sourced metrics)",
+        "tags": [
+          "Run Sessions"
+        ]
+      }
+    },
+    "/v1/me/integrations/strava": {
+      "get": {
+        "operationId": "StravaController_getStatus",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Strava connection status",
+        "tags": [
+          "Strava"
+        ]
+      },
+      "delete": {
+        "operationId": "StravaController_disconnect",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisconnectStravaDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Disconnect Strava and purge imported data",
+        "tags": [
+          "Strava"
+        ]
+      }
+    },
+    "/v1/me/integrations/strava/connect": {
+      "post": {
+        "operationId": "StravaController_connect",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Start Strava OAuth; returns authorizationUrl",
+        "tags": [
+          "Strava"
+        ]
+      }
+    },
+    "/v1/me/integrations/strava/sync": {
+      "post": {
+        "operationId": "StravaController_syncNow",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Enqueue manual re-sync (max 1/hour)",
+        "tags": [
+          "Strava"
+        ]
+      }
+    },
+    "/v1/me/external-activities": {
+      "get": {
+        "operationId": "StravaController_listActivities",
+        "parameters": [
+          {
+            "name": "provider",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "strava"
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "matchStatus",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "UNMATCHED",
+                "SUGGESTED",
+                "MATCHED",
+                "IGNORED"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "perPage",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 20,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Strava"
+        ]
+      }
+    },
+    "/v1/me/external-activities/{id}": {
+      "get": {
+        "operationId": "StravaController_getActivity",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Strava"
+        ]
+      }
+    },
+    "/v1/me/external-activities/{id}/streams": {
+      "get": {
+        "operationId": "StravaController_getStreams",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Strava"
+        ]
+      }
+    },
+    "/v1/me/external-activities/{id}/match": {
+      "post": {
+        "operationId": "StravaController_match",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatchExternalActivityDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Strava"
+        ]
+      },
+      "delete": {
+        "operationId": "StravaController_unmatch",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Strava"
+        ]
+      }
+    },
+    "/v1/me/external-activities/{id}/ignore": {
+      "post": {
+        "operationId": "StravaController_ignore",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Strava"
+        ]
+      }
+    },
+    "/v1/me/external-activities/{id}/register-free": {
+      "post": {
+        "operationId": "StravaController_registerFree",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "Strava"
+        ]
+      }
+    },
     "/v1/routines/{id}/share-links": {
       "post": {
         "operationId": "SharingController_createShareLink",
@@ -2846,6 +3536,83 @@
           }
         }
       },
+      "CreateInPersonClassDto": {
+        "type": "object",
+        "properties": {
+          "studentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-10T14:00:00.000Z"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-10T15:00:00.000Z"
+          },
+          "title": {
+            "type": "object",
+            "maxLength": 150
+          },
+          "location": {
+            "type": "object",
+            "maxLength": 200
+          },
+          "notes": {
+            "type": "object",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "studentId",
+          "startsAt",
+          "endsAt"
+        ]
+      },
+      "PatchInPersonClassDto": {
+        "type": "object",
+        "properties": {
+          "studentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "SCHEDULED",
+              "COMPLETED",
+              "CANCELLED",
+              "NO_SHOW"
+            ]
+          },
+          "title": {
+            "type": "object",
+            "maxLength": 150,
+            "nullable": true
+          },
+          "location": {
+            "type": "object",
+            "maxLength": 200,
+            "nullable": true
+          },
+          "notes": {
+            "type": "object",
+            "maxLength": 2000,
+            "nullable": true
+          }
+        }
+      },
       "ExerciseMuscleInputDto": {
         "type": "object",
         "properties": {
@@ -3035,7 +3802,7 @@
             "type": "object",
             "example": 90,
             "minimum": 0,
-            "description": "Legacy default rest for the exercise. Prefer plannedSets[].restSeconds."
+            "description": "Legacy default rest for the exercise. Prefer plannedSets[].restSeconds for per-set rest."
           },
           "notes": {
             "type": "object",
@@ -3455,6 +4222,189 @@
           }
         }
       },
+      "SubmitRunSegmentDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "position": {
+            "type": "number",
+            "example": 1,
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "example": "LAP"
+          },
+          "targetSegmentId": {
+            "type": "object",
+            "format": "uuid",
+            "nullable": true
+          },
+          "distanceMeters": {
+            "type": "object",
+            "example": 1000,
+            "nullable": true
+          },
+          "durationSeconds": {
+            "type": "object",
+            "example": 300,
+            "nullable": true
+          },
+          "avgPaceSecPerKm": {
+            "type": "object",
+            "example": 330,
+            "nullable": true
+          },
+          "avgHeartRate": {
+            "type": "object",
+            "example": 145,
+            "nullable": true
+          },
+          "maxHeartRate": {
+            "type": "object",
+            "example": 160,
+            "nullable": true
+          },
+          "elevationGainM": {
+            "type": "object",
+            "example": 5,
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "kind"
+        ]
+      },
+      "SubmitRunSessionDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Client-generated UUID for idempotent submission"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "APP",
+              "MANUAL"
+            ]
+          },
+          "workoutId": {
+            "type": "object",
+            "format": "uuid",
+            "nullable": true
+          },
+          "routineRevision": {
+            "type": "object",
+            "example": 1,
+            "nullable": true
+          },
+          "workoutNameSnapshot": {
+            "type": "string",
+            "example": "Corrida fácil"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "feedback": {
+            "type": "object",
+            "nullable": true
+          },
+          "distanceMeters": {
+            "type": "number",
+            "example": 5000
+          },
+          "movingSeconds": {
+            "type": "number",
+            "example": 1500
+          },
+          "elapsedSeconds": {
+            "type": "number",
+            "example": 1600
+          },
+          "avgPaceSecPerKm": {
+            "type": "object",
+            "example": 300,
+            "nullable": true
+          },
+          "bestPaceSecPerKm": {
+            "type": "object",
+            "example": 280,
+            "nullable": true
+          },
+          "avgHeartRate": {
+            "type": "object",
+            "example": 145,
+            "nullable": true
+          },
+          "maxHeartRate": {
+            "type": "object",
+            "example": 170,
+            "nullable": true
+          },
+          "elevationGainM": {
+            "type": "object",
+            "example": 40,
+            "nullable": true
+          },
+          "calories": {
+            "type": "object",
+            "example": 350,
+            "nullable": true
+          },
+          "segments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubmitRunSegmentDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "workoutNameSnapshot",
+          "startedAt",
+          "finishedAt",
+          "distanceMeters",
+          "movingSeconds",
+          "elapsedSeconds"
+        ]
+      },
+      "DisconnectStravaDto": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "confirm"
+        ]
+      },
+      "MatchExternalActivityDto": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "sessionId"
+        ]
+      },
       "CreateShareLinkDto": {
         "type": "object",
         "properties": {
@@ -3814,11 +4764,6 @@
           "targetLoadKg": {
             "type": "number",
             "nullable": true
-          },
-          "restSeconds": {
-            "type": "integer",
-            "nullable": true,
-            "description": "Rest after this set, in seconds"
           }
         }
       },

@@ -63,7 +63,15 @@ Uma rotina pode misturar dias de musculação e corrida no mesmo plano:
 | `STRENGTH` (default) | `exercises` → `plannedSets` (reps/carga/tempo) |
 | `RUNNING` | `runType` + `segments` (distância, duração, faixa de pace; `REPEAT_GROUP` para intervalados) |
 
-Endpoints iguais aos de rotina (`POST/PUT /routines`, copy, activate, share, offline-package). A API **só monta/prescreve** corrida nesta versão; execução com Strava fica para uma fase posterior. Detalhes e exemplos: [`docs/contrato-frontend-v1.md`](docs/contrato-frontend-v1.md) e ADR [`docs/decisions/0002-running-workout-segments.md`](docs/decisions/0002-running-workout-segments.md).
+Endpoints iguais aos de rotina (`POST/PUT /routines`, copy, activate, share, offline-package). Detalhes de prescrição: [`docs/contrato-frontend-v1.md`](docs/contrato-frontend-v1.md) e ADR [`docs/decisions/0002-running-workout-segments.md`](docs/decisions/0002-running-workout-segments.md).
+
+## Execução de corrida + Strava
+
+- `POST /v1/me/run-sessions` — registra execução (`APP`/`MANUAL`) com idempotência por UUID.
+- Integração Strava: OAuth, webhook, backfill, matching atividade→treino. Spec: [`docs/spec-strava-integracao-v1.md`](docs/spec-strava-integracao-v1.md), ADR [`docs/decisions/0003-strava-run-execution.md`](docs/decisions/0003-strava-run-execution.md).
+- Em development, sem `STRAVA_*` as rotas de integração retornam `503 STRAVA_NOT_CONFIGURED`.
+- Worker: `POST /v1/internal/strava/worker` (cron Vercel a cada minuto).
+- Métricas Strava ficam restritas ao atleta; `GET /students/:id/run-sessions` exclui `source=STRAVA`.
 
 ## Agente especialista da API
 

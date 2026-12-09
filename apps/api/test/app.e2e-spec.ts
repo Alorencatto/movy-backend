@@ -1933,4 +1933,246 @@ describe('Movy Backend MVP (e2e)', () => {
       })
       .expect(400);
   });
+
+  it('submits a manual run session idempotently and lists it for personal', async () => {
+    const trainer = await registerUser('Personal Run', 'prun', ['PERSONAL']);
+    const student = await registerUser('Trainee Run', 'trun', ['TRAINEE']);
+
+    const invite = await request(app.getHttpServer())
+      .post('/v1/invitations')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({})
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/v1/invitations/accept')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ token: invite.body.token })
+      .expect(200);
+
+    const sessionId = randomUUID();
+    const segmentId = randomUUID();
+    const payload = {
+      id: sessionId,
+      source: 'MANUAL',
+      workoutNameSnapshot: 'Corrida livre',
+      startedAt: '2026-12-09T10:00:00.000Z',
+      finishedAt: '2026-12-09T10:40:00.000Z',
+      distanceMeters: 8000,
+      movingSeconds: 2400,
+      elapsedSeconds: 2500,
+      avgPaceSecPerKm: 300,
+      segments: [
+        {
+          id: segmentId,
+          position: 1,
+          kind: 'LAP',
+          distanceMeters: 8000,
+          durationSeconds: 2400,
+          avgPaceSecPerKm: 300,
+        },
+      ],
+    };
+
+    const created = await request(app.getHttpServer())
+      .post('/v1/me/run-sessions')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send(payload)
+      .expect(201);
+
+    expect(created.body.modality).toBe('RUNNING');
+    expect(created.body.run.source).toBe('MANUAL');
+    expect(created.body.run.distanceMeters).toBe(8000);
+
+    await request(app.getHttpServer())
+      .post('/v1/me/run-sessions')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send(payload)
+      .expect(200);
+
+    const listed = await request(app.getHttpServer())
+      .get(`/v1/students/${student.id}/run-sessions`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+
+    expect(listed.body.items).toHaveLength(1);
+    expect(listed.body.items[0].source).toBe('MANUAL');
+    expect(listed.body.items[0].distanceMeters).toBe(8000);
+
+    await request(app.getHttpServer())
+      .get('/v1/me/integrations/strava')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(503);
+  });
+
+  it('Test 15: Trainer hybrid calendar — in-person classes + proposed workouts', async () => {
+    const trainer = await registerUser('Calendar Coach', 'cal-coach', ['PERSONAL']);
+    const student = await registerUser('Calendar Student', 'cal-student', ['TRAINEE']);
+    const stranger = await registerUser('Stranger', 'cal-stranger', ['TRAINEE']);
+
+    const inv = await request(app.getHttpServer())
+      .post('/v1/invitations')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({})
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/v1/invitations/accept')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ token: inv.body.token })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post('/v1/me/in-person-classes')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({
+        studentId: stranger.id,
+        startsAt: '2026-12-09T17:00:00.000Z',
+        endsAt: '2026-12-09T18:00:00.000Z',
+      })
+      .expect(404);
+
+    const createdClass = await request(app.getHttpServer())
+      .post('/v1/me/in-person-classes')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({
+        studentId: student.id,
+        startsAt: '2026-12-09T17:00:00.000Z',
+        endsAt: '2026-12-09T18:00:00.000Z',
+        title: 'Aula presencial',
+        location: 'Studio A',
+      })
+      .expect(201);
+
+    expect(createdClass.body.status).toBe('SCHEDULED');
+    expect(createdClass.body.student.id).toBe(student.id);
+    expect(createdClass.body.title).toBe('Aula presencial');
+
+    const patched = await request(app.getHttpServer())
+      .patch(`/v1/me/in-person-classes/${createdClass.body.id}`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({ status: 'COMPLETED' })
+      .expect(200);
+    expect(patched.body.status).toBe('COMPLETED');
+
+    const listed = await request(app.getHttpServer())
+      .get('/v1/me/in-person-classes')
+      .query({ from: '2026-12-01', to: '2026-12-31' })
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    expect(listed.body.items.some((c: { id: string }) => c.id === createdClass.body.id)).toBe(true);
+
+    const routine = await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/routines`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({
+        name: 'Plano calendário',
+        workouts: [
+          {
+            name: 'Legs livre',
+            position: 1,
+            modality: 'STRENGTH',
+            exercises: [
+              {
+                exerciseId: globalExerciseId,
+                position: 1,
+                plannedSets: [{ position: 1, type: 'WORK', targetReps: 10 }],
+              },
+            ],
+          },
+          {
+            name: 'Push terça',
+            position: 2,
+            modality: 'STRENGTH',
+            scheduledWeekday: 'TUESDAY',
+            exercises: [
+              {
+                exerciseId: globalExerciseId,
+                position: 1,
+                plannedSets: [{ position: 1, type: 'WORK', targetReps: 8 }],
+              },
+            ],
+          },
+          {
+            name: 'Easy 8k',
+            position: 3,
+            modality: 'RUNNING',
+            runType: 'EASY',
+            scheduledDate: '2026-12-10',
+            exercises: [],
+            segments: [
+              {
+                position: 1,
+                role: 'WORK',
+                targetDistanceMeters: 8000,
+              },
+            ],
+          },
+        ],
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post(`/v1/routines/${routine.body.id}/activate`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+
+    const calendar = await request(app.getHttpServer())
+      .get('/v1/me/calendar')
+      .query({ from: '2026-12-08', to: '2026-12-10' })
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+
+    expect(calendar.body.timezone).toBeTruthy();
+    expect(calendar.body.days).toHaveLength(3);
+
+    const day09 = calendar.body.days.find((d: { date: string }) => d.date === '2026-12-09');
+    expect(day09).toBeDefined();
+    // 2026-12-09 is Wednesday in America/Sao_Paulo — weekday TUESDAY should not appear
+    expect(
+      day09.proposedWorkouts.some((w: { workoutName: string }) => w.workoutName === 'Push terça'),
+    ).toBe(false);
+    expect(
+      day09.proposedWorkouts.some((w: { workoutName: string }) => w.workoutName === 'Legs livre'),
+    ).toBe(false);
+    expect(
+      day09.inPersonClasses.some((c: { id: string }) => c.id === createdClass.body.id),
+    ).toBe(true);
+
+    const day08 = calendar.body.days.find((d: { date: string }) => d.date === '2026-12-08');
+    expect(day08).toBeDefined();
+    // 2026-12-08 is Tuesday
+    expect(
+      day08.proposedWorkouts.some(
+        (w: { workoutName: string; scheduleSource: string }) =>
+          w.workoutName === 'Push terça' && w.scheduleSource === 'WEEKDAY',
+      ),
+    ).toBe(true);
+
+    const day10 = calendar.body.days.find((d: { date: string }) => d.date === '2026-12-10');
+    expect(day10).toBeDefined();
+    expect(
+      day10.proposedWorkouts.some(
+        (w: { workoutName: string; scheduleSource: string; modality: string }) =>
+          w.workoutName === 'Easy 8k' && w.scheduleSource === 'DATE' && w.modality === 'RUNNING',
+      ),
+    ).toBe(true);
+
+    await request(app.getHttpServer())
+      .get('/v1/me/calendar')
+      .query({ from: '2026-01-01', to: '2026-04-01' })
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(400);
+
+    const cancelled = await request(app.getHttpServer())
+      .delete(`/v1/me/in-person-classes/${createdClass.body.id}`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    expect(cancelled.body.status).toBe('CANCELLED');
+
+    const cancelledAgain = await request(app.getHttpServer())
+      .delete(`/v1/me/in-person-classes/${createdClass.body.id}`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    expect(cancelledAgain.body.status).toBe('CANCELLED');
+  });
 });

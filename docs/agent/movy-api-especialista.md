@@ -22,7 +22,8 @@ A API serve:
 | **Aluno vinculado (`TRAINEE`)** | Ver planos ACTIVE, executar treinos offline (força), histórico, chat com personal |
 | **Aluno solo (`TRAINEE`)** | Criar rotinas próprias, ativar, executar, compartilhar link público |
 
-**Não faz (ainda):** anamnese, cobrança, IA de prescrição, execução registrada de corrida, Strava/GPS, arquivar/excluir rotina.
+**Não faz (ainda):** anamnese, cobrança, IA de prescrição, upload para Strava, GPS persistido, arquivar/excluir rotina.  
+**Já faz:** execução de corrida (`POST /me/run-sessions`) e integração Strava (OAuth/webhook/sync) — métricas Strava só para o atleta.
 
 ---
 
@@ -60,6 +61,7 @@ User (PERSONAL | TRAINEE)
   │           RUNNING  → WorkoutSegment (árvore; REPEAT_GROUP → filhos)
   ├── WorkoutSession (COMPLETED) → SessionExercise → SessionSet   [força]
   ├── HealthMetricSample (opcionalmente ligada à sessão)
+  ├── InPersonClass (aula presencial personal↔aluno)
   ├── ChatThread / ChatMessage
   ├── ShareLink (token opaco hasheado)
   └── DevicePushToken + OutboxNotification
@@ -150,7 +152,13 @@ Pace: **segundos por km** (ex.: 4:00/km = `240`).
 
 **Agenda no workout:** respostas de rotina retornam `scheduledDate` e `scheduledWeekday`.
 
-### 4.8 Execução (força)
+### 4.8 Calendário do personal
+- `GET /me/calendar?from&to` — dias (TZ do personal) com aulas presenciais + treinos propostos (`scheduledDate`/`scheduledWeekday` em rotinas ACTIVE); janela máx. 62 dias
+- CRUD aulas: `POST|GET|PATCH|DELETE /me/in-person-classes` (+ `GET :id`); DELETE = `CANCELLED`
+- Status: `SCHEDULED` \| `COMPLETED` \| `CANCELLED` \| `NO_SHOW`
+- Musculação sem agenda **não** aparece como proposto
+
+### 4.9 Execução (força)
 - `GET /me/workouts` — treinos de rotinas ACTIVE (`modality`, `runType`, agenda, counts)
 - `GET /me/workouts/:id/offline-package` — plano + lastLoad (+ segments e agenda se RUNNING)
 - `POST /me/workout-sessions` — submit idempotente (estrutura de força)
@@ -158,28 +166,28 @@ Pace: **segundos por km** (ex.: 4:00/km = `240`).
 - `PATCH /me/workout-sessions/:id` — edição dentro da janela
 - `GET /students/:id/workout-sessions`
 
-### 4.9 History
+### 4.10 History
 - `GET /me/exercises/:id/history`
 - `GET /me/exercises/:id/load-evolution`
 - `GET /students/:studentId/exercises/:id/load-evolution`
 
-### 4.10 Sharing
+### 4.11 Sharing
 - `POST /routines/:id/share-links` — token uma vez
 - `DELETE /routines/:id/share-links/:linkId`
 - `GET /public/routines/:token` — sem auth; projeção mínima (inclui segments)
 
-### 4.11 Chat
+### 4.12 Chat
 - `GET /me/chat/threads`
 - `POST /students/:id/chat/thread` / `POST /me/trainers/:id/chat/thread`
 - `GET|POST /chat/threads/:id/messages`
 - `POST /chat/threads/:id/read`
 
-### 4.12 Health metrics (wearables)
+### 4.13 Health metrics (wearables)
 - `POST /me/health-metrics/batch`
 - `GET /me/health-metrics` / `GET /students/:id/health-metrics`
 - métricas e summary por sessão (aluno e personal)
 
-### 4.13 Push
+### 4.14 Push
 - `POST /me/device-tokens` / `DELETE /me/device-tokens/:id`
 - Outbox interno (noop/FCM conforme env)
 
@@ -205,7 +213,7 @@ Pace: **segundos por km** (ex.: 4:00/km = `240`).
    - `segments: [...]` (schemas em [[movi-openapi-spec]]: `WorkoutSegmentInputDto`)
 2. Ativar rotina
 3. Aluno baixa `offline-package` e **exibe** o plano
-4. **Não** chamar submit de sessão de corrida (ainda não suportado)
+4. Para execução de corrida use `POST /me/run-sessions` (APP/MANUAL); Strava via `/me/integrations/strava*`
 
 ### 5.3 Template de plano
 1. `POST /routines/{id}/copy` `{ asTemplate: true, name }`

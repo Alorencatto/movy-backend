@@ -45,6 +45,19 @@ Com `AUTH_DISABLED=true`, papéis não bloqueiam; use `X-Dev-User-Id` para ident
 | DELETE | `/invitations/:id` | P | Revoga convite |
 | DELETE | `/students/:id/link` | P ou T | Encerra vínculo |
 
+## Calendar (personal)
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| GET | `/me/calendar` | P | Dias com aulas presenciais + treinos propostos do plano (`from`/`to`, máx. 62 dias) |
+| POST | `/me/in-person-classes` | P | Agenda aula presencial (1 aluno, vínculo ACTIVE) |
+| GET | `/me/in-person-classes` | P | Lista aulas no intervalo (`from`/`to`, máx. 366 dias) |
+| GET | `/me/in-person-classes/:id` | P | Detalhe |
+| PATCH | `/me/in-person-classes/:id` | P | Edita horário/status/notas |
+| DELETE | `/me/in-person-classes/:id` | P | Cancela (`CANCELLED`, idempotente) |
+
+`InPersonClassStatus`: `SCHEDULED` \| `COMPLETED` \| `CANCELLED` \| `NO_SHOW`
+
 ## Exercises & muscles
 
 | Método | Path | Papel | Descrição |
@@ -141,6 +154,27 @@ Workout no body: `modality` `STRENGTH`\|`RUNNING`; RUNNING exige `runType` + `se
 |---|---|---|---|
 | POST | `/me/device-tokens` | any | Registra device token |
 | DELETE | `/me/device-tokens/:id` | any | Revoga device token |
+
+## Run sessions + Strava
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| POST | `/me/run-sessions` | T | Registra execução APP/MANUAL |
+| GET | `/me/run-sessions/:id` | T | Detalhe |
+| GET | `/students/:id/run-sessions` | P | Sem métricas `source=STRAVA` |
+| GET | `/me/integrations/strava` | T | Status conexão |
+| POST | `/me/integrations/strava/connect` | T | URL OAuth |
+| DELETE | `/me/integrations/strava` | T | Desconecta + purga |
+| POST | `/me/integrations/strava/sync` | T | Re-sync (1/h) |
+| GET | `/integrations/strava/callback` | public | OAuth callback |
+| GET/POST | `/integrations/strava/webhook` | public | Verify + eventos |
+| GET | `/me/external-activities` | T | Atividades importadas |
+| GET | `/me/external-activities/:id` | T | Detalhe + splits |
+| GET | `/me/external-activities/:id/streams` | T | Streams sob demanda |
+| POST | `/me/external-activities/:id/match` | T | Match manual |
+| DELETE | `/me/external-activities/:id/match` | T | Unmatch |
+| POST | `/me/external-activities/:id/ignore` | T | Ignorar |
+| POST | `/internal/strava/worker` | secret | Processa fila |
 
 ---
 

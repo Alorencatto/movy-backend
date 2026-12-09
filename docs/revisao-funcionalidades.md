@@ -17,7 +17,7 @@ O backend entrega um MVP funcional e bem estruturado para o fluxo principal:
 - biblioteca de exercícios global/privada com mídia (inclui `DISTANCE`: Corrida/Trote no seed);
 - rotinas versionadas com lock otimista;
 - **prescrição de treinos de corrida** (`modality: RUNNING` + segmentos com pace/distância/intervalos);
-- execução offline com envio idempotente (força; corrida ainda sem registro de execução/Strava);
+- execução offline com envio idempotente (força + corrida via `/me/run-sessions`; Strava OAuth/webhook/sync);
 - histórico por exercício e “última carga”;
 - compartilhamento público somente leitura.
 
@@ -183,7 +183,7 @@ Os testes e2e foram executados em um banco temporário (`opengym_e2e_review`) cr
 - Sem filtros por status, nome ou aluno.
 - Sem validação de coerência entre `exerciseType` e campos alvo (REPS/TIME/BODYWEIGHT/DISTANCE).
 - `activate` não incrementa revisão; aceitável, mas o frontend deve saber.
-- **Execução de corrida** (splits, pace realizado, Strava) ainda não existe — só prescrição.
+- **Execução de corrida** via `SessionRun` / `POST /me/run-sessions`; Strava em `integrations/strava` (ver `docs/spec-strava-integracao-v1.md`).
 
 ### 3.7 Workout Sessions / execução offline
 
@@ -200,7 +200,7 @@ Os testes e2e foram executados em um banco temporário (`opengym_e2e_review`) cr
 
 **Lacunas e riscos:**
 
-- **Não há submit/execução de treino RUNNING** (sem `SessionSegment`, pace/distância realizados ou sync Strava).
+- Execução RUNNING: `SessionRun` + `SessionRunSegment`; Strava importa atividades e faz matching.
 - **Se o workout foi removido por edição da rotina, o envio retorna 404 `WORKOUT_UNAVAILABLE`/`NOT_FOUND`** — o app deve preservar dados locais.
 - **Não há sessão em andamento no servidor**; todo progresso é local até o envio.
 - **`plannedSetId` só é validado por existência global**, não por pertencer ao workout/exercício da sessão.

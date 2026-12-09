@@ -74,6 +74,21 @@ export const RoutineKind = {
 } as const;
 export type RoutineKind = (typeof RoutineKind)[keyof typeof RoutineKind];
 
+export const RunExecutionSource = {
+  APP: 'APP',
+  MANUAL: 'MANUAL',
+  STRAVA: 'STRAVA',
+} as const;
+export type RunExecutionSource = (typeof RunExecutionSource)[keyof typeof RunExecutionSource];
+
+export const InPersonClassStatus = {
+  SCHEDULED: 'SCHEDULED',
+  COMPLETED: 'COMPLETED',
+  CANCELLED: 'CANCELLED',
+  NO_SHOW: 'NO_SHOW',
+} as const;
+export type InPersonClassStatus = (typeof InPersonClassStatus)[keyof typeof InPersonClassStatus];
+
 export const ErrorCode = {
   VALIDATION_ERROR: 'VALIDATION_ERROR',
   UNAUTHORIZED: 'UNAUTHORIZED',
@@ -96,6 +111,12 @@ export const ErrorCode = {
   PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
   RATE_LIMIT_EXCEEDED: 'RATE_LIMIT_EXCEEDED',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
+  STRAVA_NOT_CONNECTED: 'STRAVA_NOT_CONNECTED',
+  STRAVA_REVOKED: 'STRAVA_REVOKED',
+  STRAVA_RATE_LIMITED: 'STRAVA_RATE_LIMITED',
+  STRAVA_ACTIVITY_NOT_FOUND: 'STRAVA_ACTIVITY_NOT_FOUND',
+  STRAVA_NOT_CONFIGURED: 'STRAVA_NOT_CONFIGURED',
+  RUN_SESSION_ALREADY_HAS_ACTIVITY: 'RUN_SESSION_ALREADY_HAS_ACTIVITY',
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
