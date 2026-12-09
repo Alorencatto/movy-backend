@@ -2,10 +2,14 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Movy API",
-    "description": "OpenAPI Spec da Movy API v1 para agentes e clientes.\n\nBase path: `/v1`.\nDev (`AUTH_DISABLED=true`): não exige Bearer; use header `X-Dev-User-Id` para impersonar usuário.\nProd: `Authorization: Bearer <accessToken>`.\n\nTreinos de corrida: `Workout.modality=RUNNING` + `runType` + `segments` (prescrição).\nExecução de corrida / Strava ainda não existe.\n\nSchemas de request vêm do Nest (DTOs). Schemas `*View` / `RoutineDetail` / `OfflinePackage`\nforam adicionados para respostas e uso por agentes.\n\nFontes: docs/agent/movy-api-especialista.md, docs/contrato-frontend-v1.md",
+    "description": "OpenAPI Spec da Movy API v1 para agentes e clientes.\n\nBase path: `/v1`.\nDev (`AUTH_DISABLED=true`): não exige Bearer; use header `X-Dev-User-Id` para impersonar usuário.\nProd: `Authorization: Bearer <accessToken>`.\n\nTreinos de corrida: `Workout.modality=RUNNING` + `runType` + `segments` (prescrição).\nExecução de corrida / Strava ainda não existe.\n\nFoto de perfil: `PUT/DELETE /me/avatar`; `GET /me` e listagens de alunos/personais incluem `avatar`.\n\nSchemas de request vêm do Nest (DTOs). Schemas `*View` / `RoutineDetail` / `OfflinePackage`\nforam adicionados para respostas e uso por agentes.\n\nFontes: docs/agent/movy-api-especialista.md, docs/contrato-frontend-v1.md",
     "version": "1.0.0"
   },
   "servers": [
+    {
+      "url": "https://movy-api.vercel.app",
+      "description": "Produção (Vercel)"
+    },
     {
       "url": "http://localhost:4000",
       "description": "API local (PORT=4000)"
@@ -279,7 +283,14 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Authenticated user profile"
+            "description": "Authenticated user profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileView"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -321,6 +332,389 @@
         "summary": "Soft-delete authenticated account after email confirmation",
         "tags": [
           "Users"
+        ]
+      }
+    },
+    "/v1/me/avatar": {
+      "put": {
+        "operationId": "UsersController_putAvatar",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "file"
+                    ],
+                    "properties": {
+                      "file": {
+                        "type": "string",
+                        "format": "binary",
+                        "description": "JPEG, PNG or WEBP image"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "mediaId"
+                    ],
+                    "properties": {
+                      "mediaId": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "file"
+                    ],
+                    "properties": {
+                      "file": {
+                        "type": "string",
+                        "format": "binary",
+                        "description": "JPEG, PNG or WEBP image"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "mediaId"
+                    ],
+                    "properties": {
+                      "mediaId": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Profile updated with avatar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing/invalid file or mediaId"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create or replace the authenticated user profile photo (student or trainer)",
+        "tags": [
+          "Users"
+        ]
+      },
+      "delete": {
+        "operationId": "UsersController_deleteAvatar",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Profile without avatar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileView"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Remove the authenticated user profile photo",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
+    "/v1/media": {
+      "post": {
+        "operationId": "MediaController_upload",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "license": {
+                    "type": "string"
+                  },
+                  "attribution": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Media uploaded and metadata saved"
+          },
+          "400": {
+            "description": "Invalid file type or metadata"
+          },
+          "413": {
+            "description": "File exceeds upload size limit"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Upload an exercise image or video via multipart/form-data (Vercel body limit ~4.5MB; use upload-session for larger files)",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
+    "/v1/media/upload-session": {
+      "post": {
+        "operationId": "MediaController_createUploadSession",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBlobUploadSessionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Upload session created"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create a Vercel Blob client-upload session for large media (bypass Function 4.5MB body limit)",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
+    "/v1/media/blob-upload": {
+      "post": {
+        "operationId": "MediaController_blobUpload",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Upload token or completion ack"
+          }
+        },
+        "summary": "Vercel Blob client-upload token endpoint and completion webhook (Bearer required for token generation)",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
+    "/v1/me/media": {
+      "get": {
+        "operationId": "MediaController_listOwned",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Owned media list"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List active media owned by the authenticated user",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
+    "/v1/media/{id}": {
+      "delete": {
+        "operationId": "MediaController_deleteOwned",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Media deleted"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Soft-delete owned media and detach from exercises",
+        "tags": [
+          "Media"
+        ]
+      },
+      "get": {
+        "operationId": "MediaController_getMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Media stream"
+          },
+          "206": {
+            "description": "Partial media stream"
+          },
+          "404": {
+            "description": "Media not found or inaccessible"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Stream authorized media asset with Bearer token (supports Range)",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
+    "/v1/media/{id}/signed-url": {
+      "post": {
+        "operationId": "MediaController_createSignedUrl",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Signed URL created"
+          },
+          "404": {
+            "description": "Media not found or inaccessible"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Create a short-lived signed URL for media suitable for img/video src",
+        "tags": [
+          "Media"
+        ]
+      }
+    },
+    "/v1/public/media/{id}": {
+      "get": {
+        "operationId": "MediaController_getPublicSignedMedia",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "exp",
+            "required": true,
+            "in": "query",
+            "description": "Unix expiry timestamp (seconds) from the signed URL",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "sig",
+            "required": true,
+            "in": "query",
+            "description": "HMAC signature for media access",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Media stream"
+          },
+          "206": {
+            "description": "Partial media stream"
+          },
+          "404": {
+            "description": "Invalid, expired, or unknown media signature"
+          }
+        },
+        "summary": "Stream media via short-lived signed URL (supports Range)",
+        "tags": [
+          "Media"
         ]
       }
     },
@@ -766,222 +1160,6 @@
         "summary": "List all muscles ordered by name",
         "tags": [
           "Exercises"
-        ]
-      }
-    },
-    "/v1/media": {
-      "post": {
-        "operationId": "MediaController_upload",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "file"
-                ],
-                "properties": {
-                  "file": {
-                    "type": "string",
-                    "format": "binary"
-                  },
-                  "source": {
-                    "type": "string"
-                  },
-                  "license": {
-                    "type": "string"
-                  },
-                  "attribution": {
-                    "type": "string"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Media uploaded and metadata saved"
-          },
-          "400": {
-            "description": "Invalid file type or metadata"
-          },
-          "413": {
-            "description": "File exceeds upload size limit"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Upload an exercise image or video via multipart/form-data",
-        "tags": [
-          "Media"
-        ]
-      }
-    },
-    "/v1/me/media": {
-      "get": {
-        "operationId": "MediaController_listOwned",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Owned media list"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "List active media owned by the authenticated user",
-        "tags": [
-          "Media"
-        ]
-      }
-    },
-    "/v1/media/{id}": {
-      "delete": {
-        "operationId": "MediaController_deleteOwned",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Media deleted"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Soft-delete owned media and detach from exercises",
-        "tags": [
-          "Media"
-        ]
-      },
-      "get": {
-        "operationId": "MediaController_getMedia",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Media stream"
-          },
-          "206": {
-            "description": "Partial media stream"
-          },
-          "404": {
-            "description": "Media not found or inaccessible"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Stream authorized media asset with Bearer token (supports Range)",
-        "tags": [
-          "Media"
-        ]
-      }
-    },
-    "/v1/media/{id}/signed-url": {
-      "post": {
-        "operationId": "MediaController_createSignedUrl",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "Signed URL created"
-          },
-          "404": {
-            "description": "Media not found or inaccessible"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Create a short-lived signed URL for media suitable for img/video src",
-        "tags": [
-          "Media"
-        ]
-      }
-    },
-    "/v1/public/media/{id}": {
-      "get": {
-        "operationId": "MediaController_getPublicSignedMedia",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "exp",
-            "required": true,
-            "in": "query",
-            "description": "Unix expiry timestamp (seconds) from the signed URL",
-            "schema": {
-              "type": "number"
-            }
-          },
-          {
-            "name": "sig",
-            "required": true,
-            "in": "query",
-            "description": "HMAC signature for media access",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Media stream"
-          },
-          "206": {
-            "description": "Partial media stream"
-          },
-          "404": {
-            "description": "Invalid, expired, or unknown media signature"
-          }
-        },
-        "summary": "Stream media via short-lived signed URL (supports Range)",
-        "tags": [
-          "Media"
         ]
       }
     },
@@ -2589,12 +2767,45 @@
         "properties": {
           "confirmEmail": {
             "type": "string",
-            "description": "Must match the authenticated user email (case-insensitive)",
+            "description": "Must match the authenticated account email (case-insensitive)",
             "example": "aluno@example.com"
           }
         },
         "required": [
           "confirmEmail"
+        ]
+      },
+      "CreateBlobUploadSessionDto": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "example": "user_upload",
+            "maxLength": 120
+          },
+          "license": {
+            "type": "string",
+            "example": "proprietary",
+            "maxLength": 120
+          },
+          "attribution": {
+            "type": "string",
+            "example": "Recorded by Personal Trainer",
+            "maxLength": 255
+          },
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "video/mp4"
+            ],
+            "example": "image/jpeg"
+          }
+        },
+        "required": [
+          "contentType"
         ]
       },
       "CreateInvitationDto": {
@@ -3448,6 +3659,31 @@
           "DROP"
         ]
       },
+      "ProfileAvatarView": {
+        "type": "object",
+        "properties": {
+          "mediaId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mimeType": {
+            "type": "string",
+            "example": "image/jpeg"
+          },
+          "path": {
+            "type": "string",
+            "description": "Relative signed path for <img src>, e.g. /v1/public/media/{id}?exp=...&sig=..."
+          },
+          "url": {
+            "type": "string",
+            "description": "Absolute when PUBLIC_API_BASE_URL is set; otherwise equals path."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "UserView": {
         "type": "object",
         "properties": {
@@ -3478,6 +3714,50 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "avatar": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProfileAvatarView"
+              }
+            ],
+            "nullable": true,
+            "description": "Present on GET /me and avatar mutations; may be omitted on auth responses until refreshed."
+          }
+        }
+      },
+      "UserProfileView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "avatar"
+            ],
+            "properties": {
+              "avatar": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ProfileAvatarView"
+                  }
+                ],
+                "nullable": true
+              }
+            }
+          }
+        ]
+      },
+      "SetAvatarFromMediaDto": {
+        "type": "object",
+        "required": [
+          "mediaId"
+        ],
+        "properties": {
+          "mediaId": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Builds an agent-oriented OpenAPI 3.0 Spec from apps/api/openapi.json:
- * - Movy branding + local server :4000
+ * - Movy branding + production + local servers
  * - security schemes (Bearer + X-Dev-User-Id)
  * - response component schemas (views) for core resources
  * - notes that Nest responses are still description-only in many routes
@@ -57,6 +57,22 @@ const responseSchemas = {
   RoutineStatus: { type: 'string', enum: ['DRAFT', 'ACTIVE', 'ARCHIVED'] },
   RoutineKind: { type: 'string', enum: ['ASSIGNED', 'TEMPLATE'] },
   PlannedSetType: { type: 'string', enum: ['WORK', 'WARMUP', 'DROP'] },
+  ProfileAvatarView: {
+    type: 'object',
+    properties: {
+      mediaId: { type: 'string', format: 'uuid' },
+      mimeType: { type: 'string', example: 'image/jpeg' },
+      path: {
+        type: 'string',
+        description: 'Relative signed path for <img src>, e.g. /v1/public/media/{id}?exp=...&sig=...',
+      },
+      url: {
+        type: 'string',
+        description: 'Absolute when PUBLIC_API_BASE_URL is set; otherwise equals path.',
+      },
+      expiresAt: { type: 'string', format: 'date-time' },
+    },
+  },
   UserView: {
     type: 'object',
     properties: {
@@ -66,6 +82,33 @@ const responseSchemas = {
       status: { type: 'string', enum: ['ACTIVE', 'DISABLED'] },
       roles: { type: 'array', items: { $ref: '#/components/schemas/UserRole' } },
       createdAt: { type: 'string', format: 'date-time' },
+      avatar: {
+        allOf: [{ $ref: '#/components/schemas/ProfileAvatarView' }],
+        nullable: true,
+        description: 'Present on GET /me and avatar mutations; may be omitted on auth responses until refreshed.',
+      },
+    },
+  },
+  UserProfileView: {
+    allOf: [
+      { $ref: '#/components/schemas/UserView' },
+      {
+        type: 'object',
+        required: ['avatar'],
+        properties: {
+          avatar: {
+            allOf: [{ $ref: '#/components/schemas/ProfileAvatarView' }],
+            nullable: true,
+          },
+        },
+      },
+    ],
+  },
+  SetAvatarFromMediaDto: {
+    type: 'object',
+    required: ['mediaId'],
+    properties: {
+      mediaId: { type: 'string', format: 'uuid' },
     },
   },
   AuthTokensResponse: {
@@ -296,6 +339,8 @@ const doc = {
       'Treinos de corrida: `Workout.modality=RUNNING` + `runType` + `segments` (prescrição).',
       'Execução de corrida / Strava ainda não existe.',
       '',
+      'Foto de perfil: `PUT/DELETE /me/avatar`; `GET /me` e listagens de alunos/personais incluem `avatar`.',
+      '',
       'Schemas de request vêm do Nest (DTOs). Schemas `*View` / `RoutineDetail` / `OfflinePackage`',
       'foram adicionados para respostas e uso por agentes.',
       '',
@@ -304,6 +349,10 @@ const doc = {
     version: '1.0.0',
   },
   servers: [
+    {
+      url: 'https://movy-api.vercel.app',
+      description: 'Produção (Vercel)',
+    },
     {
       url: 'http://localhost:4000',
       description: 'API local (PORT=4000)',
@@ -356,6 +405,9 @@ const doc = {
 const enrich = [
   ['/v1/auth/register', 'post', '201', 'AuthTokensResponse'],
   ['/v1/auth/login', 'post', '200', 'AuthTokensResponse'],
+  ['/v1/me', 'get', '200', 'UserProfileView'],
+  ['/v1/me/avatar', 'put', '200', 'UserProfileView'],
+  ['/v1/me/avatar', 'delete', '200', 'UserProfileView'],
   ['/v1/me/routines', 'post', '201', 'RoutineDetail'],
   ['/v1/students/{id}/routines', 'post', '201', 'RoutineDetail'],
   ['/v1/routines/{id}', 'get', '200', 'RoutineDetail'],

@@ -1,7 +1,11 @@
 # Receitas de payload — Movy API
 
-Use estes exemplos como templates. Substitua UUIDs reais.  
-Headers típicos em dev:
+Use estes exemplos como templates. Substitua UUIDs reais.
+
+**Produção:** `https://movy-api.vercel.app/v1`  
+**Local:** `http://localhost:4000/v1`
+
+Headers típicos com `AUTH_DISABLED=true`:
 
 ```http
 Content-Type: application/json
@@ -52,6 +56,57 @@ Com auth ligada: `Authorization: Bearer <accessToken>`.
   "refreshToken": "<refresh>"
 }
 ```
+
+---
+
+## 1b. Foto de perfil
+
+### Upload multipart
+
+`PUT /v1/me/avatar`
+
+```http
+Content-Type: multipart/form-data
+Authorization: Bearer <accessToken>
+
+file: <imagem.jpeg|png|webp>
+```
+
+### Via mediaId (mídia já enviada)
+
+`PUT /v1/me/avatar`
+
+```json
+{
+  "mediaId": "<uuid-media-propria>"
+}
+```
+
+### Remover
+
+`DELETE /v1/me/avatar` — body vazio.
+
+### Resposta típica (`GET /me` ou após PUT/DELETE)
+
+```json
+{
+  "id": "<uuid>",
+  "name": "Bruno Aluno",
+  "email": "bruno@example.com",
+  "status": "ACTIVE",
+  "roles": ["TRAINEE"],
+  "createdAt": "2026-12-08T12:00:00.000Z",
+  "avatar": {
+    "mediaId": "<uuid>",
+    "mimeType": "image/jpeg",
+    "path": "/v1/public/media/<uuid>?exp=...&sig=...",
+    "url": "https://movy-api.vercel.app/v1/public/media/<uuid>?exp=...&sig=...",
+    "expiresAt": "2026-12-09T13:00:00.000Z"
+  }
+}
+```
+
+Sem foto: `"avatar": null`.
 
 ---
 

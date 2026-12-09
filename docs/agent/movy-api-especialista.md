@@ -2,9 +2,10 @@
 
 **Produto:** Movy  
 **Stack:** NestJS + TypeScript + PostgreSQL + Prisma  
+**Base URL produção:** `https://movy-api.vercel.app/v1`  
 **Base URL local:** `http://localhost:4000/v1`  
-**Swagger:** `http://localhost:4000/v1/docs`  
-**Atualizado em:** 2026-12-08
+**Swagger local:** `http://localhost:4000/v1/docs`  
+**Atualizado em:** 2026-12-09
 
 Este documento é a **fonte de verdade operacional** (regras e fluxos).  
 Para rotas, request/response schemas e enums detalhados, use **somente** [[movi-openapi-spec]]. Não invente recursos fora deste manual + OpenAPI.
@@ -32,13 +33,14 @@ A API serve:
 3. **`404 NOT_FOUND` = inexistente OU sem permissão** (não vazar existência).
 4. **Listas:** `{ items, nextCursor }`; `limit` 1–100; cursor opaco — não parsear.
 5. **Datas:** ISO-8601 UTC. **Cargas:** número kg. **IDs:** UUID (cliente gera v4 em sessões).
-6. **Dev auth:** com `AUTH_DISABLED=true`, não exige Bearer; identidade = `X-Dev-User-Id` ou usuário `dev@opengym.local` (PERSONAL+TRAINEE). Papéis não bloqueiam rotas nesse modo.
-7. **Prod auth:** Bearer access JWT (~15 min) + refresh opaco rotativo. Refresh reusado → `401 REFRESH_TOKEN_REUSED` e revoga todas as sessões.
-8. **Lock de rotina:** `PUT /routines/:id` exige `baseRevision`; conflito → `409 ROUTINE_REVISION_CONFLICT` + `details.currentRevision`.
-9. **Sessão offline (força):** UUIDs no cliente; mesmo payload = idempotente (201 depois 200); payload diferente com mesmo id → `409 IDEMPOTENCY_CONFLICT`.
-10. **Corrida:** só **prescrição** (`modality: RUNNING` + `segments`). Não envie sessão de corrida — não há modelo de execução ainda.
-11. **Agenda/programação de treino:** `scheduledDate` (data específica) e `scheduledWeekday` (recorrência semanal) existem para corrida e musculação.
-12. **Exclusividade da agenda:** nunca enviar `scheduledDate` e `scheduledWeekday` juntos no mesmo workout (gera `400 VALIDATION_ERROR`).
+6. **Auth desligada:** com `AUTH_DISABLED=true`, não exige Bearer; identidade = `X-Dev-User-Id` ou usuário `dev@opengym.local` (PERSONAL+TRAINEE). Papéis não bloqueiam rotas nesse modo (também válido em PRD se a env estiver ligada).
+7. **Auth ligada:** Bearer access JWT (~15 min) + refresh opaco rotativo. Refresh reusado → `401 REFRESH_TOKEN_REUSED` e revoga todas as sessões.
+8. **Foto de perfil:** `GET /me` inclui `avatar` assinado (ou `null`). `PUT /me/avatar` aceita multipart `file` **ou** JSON `{ mediaId }` (JPEG/PNG/WEBP; não misturar). `DELETE /me/avatar` remove. Listagens de alunos/personais também retornam `avatar`.
+9. **Lock de rotina:** `PUT /routines/:id` exige `baseRevision`; conflito → `409 ROUTINE_REVISION_CONFLICT` + `details.currentRevision`.
+10. **Sessão offline (força):** UUIDs no cliente; mesmo payload = idempotente (201 depois 200); payload diferente com mesmo id → `409 IDEMPOTENCY_CONFLICT`.
+11. **Corrida:** só **prescrição** (`modality: RUNNING` + `segments`). Não envie sessão de corrida — não há modelo de execução ainda.
+12. **Agenda/programação de treino:** `scheduledDate` (data específica) e `scheduledWeekday` (recorrência semanal) existem para corrida e musculação.
+13. **Exclusividade da agenda:** nunca enviar `scheduledDate` e `scheduledWeekday` juntos no mesmo workout (gera `400 VALIDATION_ERROR`).
 
 ---
 
@@ -103,20 +105,22 @@ Pace: **segundos por km** (ex.: 4:00/km = `240`).
 - `POST /auth/refresh` — `{ refreshToken }`
 - `POST /auth/logout` — `{ refreshToken? }` (omitido = todas)
 
-### 4.3 Users
-- `GET /me` — perfil + `avatar` assinado (ou null)
-- `PUT /me/avatar` — multipart `file` **ou** JSON `{ mediaId }` (JPEG/PNG/WEBP)
-- `DELETE /me/avatar`
-- `DELETE /me` — soft-delete / anonimização (DISABLED)
+### 4.3 Users / avatar
+- `GET /me` — perfil + `avatar` assinado (ou `null`)
+- `PUT /me/avatar` — multipart `file` **ou** JSON `{ mediaId }` (JPEG/PNG/WEBP; XOR)
+- `DELETE /me/avatar` — remove foto; resposta com `avatar: null`
+- `DELETE /me` — soft-delete / anonimização (`DISABLED`)
+
+`avatar` (quando presente): `{ mediaId, mimeType, path, url, expiresAt }`. Preferir `url`/`path` em `<img>`; renovar via `GET /me` se expirar.
 
 ### 4.4 Relationships (personal ↔ aluno)
 - `POST /invitations` — cria convite; **token exibido uma vez**
 - `POST /invitations/accept` — `{ token }`
 - `POST /invitations/:id/resend` — reenvia e-mail (se provider ativo)
 - `DELETE /invitations/:id`
-- `GET /students` / `GET /students/:id` — inclui `lastWorkoutAt`, `daysSinceLastWorkout`
+- `GET /students` / `GET /students/:id` — inclui `avatar`, `lastWorkoutAt`, `daysSinceLastWorkout`
 - `DELETE /students/:id/link` — encerra vínculo
-- `GET /me/trainers` — personais do aluno
+- `GET /me/trainers` — personais do aluno (inclui `avatar`)
 
 ### 4.5 Exercises & muscles
 - `GET /exercises` — filtros `q`, `category`, `exerciseType`, `muscle`, `scope`
@@ -218,6 +222,15 @@ Pace: **segundos por km** (ex.: 4:00/km = `240`).
 - Para treino fixo no calendário: enviar `scheduledDate` (ex.: `2026-12-22`).
 - Para treino recorrente semanal: enviar `scheduledWeekday` (ex.: `TUESDAY`).
 - Nunca combinar os dois no mesmo workout.
+
+### 5.6 Foto de perfil
+
+1. Upload direto: `PUT /me/avatar` com `multipart/form-data` campo `file` (JPEG/PNG/WEBP)
+2. Ou reutilizar mídia: `POST /media` → `PUT /me/avatar` JSON `{ "mediaId": "<uuid>" }`
+3. Conferir: `GET /me` → `avatar.url` / `avatar.path`
+4. Remover: `DELETE /me/avatar`
+
+Não misture `file` e `mediaId` no mesmo request.
 
 ---
 

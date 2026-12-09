@@ -27,16 +27,18 @@ Com `AUTH_DISABLED=true`, papéis não bloqueiam; use `X-Dev-User-Id` para ident
 
 | Método | Path | Papel | Descrição |
 |---|---|---|---|
-| GET | `/me` | any | Perfil atual |
+| GET | `/me` | any | Perfil atual + `avatar` assinado (ou null) |
+| PUT | `/me/avatar` | any | Seta foto (multipart `file` XOR JSON `{ mediaId }`) |
+| DELETE | `/me/avatar` | any | Remove foto de perfil |
 | DELETE | `/me` | any | Soft-delete / anonimização |
 
 ## Relationships
 
 | Método | Path | Papel | Descrição |
 |---|---|---|---|
-| GET | `/me/trainers` | T | Personais do aluno |
-| GET | `/students` | P | Alunos + convites + lastWorkoutAt |
-| GET | `/students/:id` | P | Detalhe do aluno vinculado |
+| GET | `/me/trainers` | T | Personais do aluno (+ `avatar`) |
+| GET | `/students` | P | Alunos + convites + `avatar` + lastWorkoutAt |
+| GET | `/students/:id` | P | Detalhe do aluno vinculado (+ `avatar`) |
 | POST | `/invitations` | P | Cria convite (token 1×) |
 | POST | `/invitations/accept` | T | Aceita convite |
 | POST | `/invitations/:id/resend` | P | Reenvia e-mail do convite |

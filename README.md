@@ -52,6 +52,8 @@ pnpm dev:api
 
 A API responderá em `http://localhost:4000/v1`, health check em `http://localhost:4000/v1/health` e documentação Swagger em `http://localhost:4000/v1/docs`.
 
+**Produção (Vercel):** `https://movy-api.vercel.app/v1`
+
 ## Treinos de corrida (prescrição)
 
 Uma rotina pode misturar dias de musculação e corrida no mesmo plano:
@@ -83,7 +85,7 @@ O `.env.example` vem com `AUTH_DISABLED=true`. Nesse modo:
 - Sem header adicional, a API usa o usuário dev `dev@opengym.local` (criado sob demanda com os papéis `PERSONAL` e `TRAINEE`).
 - Para simular outro usuário já cadastrado, envie `X-Dev-User-Id: <uuid>`.
 - Restrições de papel (`@Roles`) não bloqueiam nenhuma rota.
-- `AUTH_DISABLED=true` é rejeitado quando `NODE_ENV=production`.
+- Em `NODE_ENV=production`, `AUTH_DISABLED=true` é aceito com warning nos logs (não use em ambiente real com usuários finais).
 
 Para reativar a autenticação, defina `AUTH_DISABLED=false` e reinicie a API. As rotas `/v1/auth/*` continuam funcionando nos dois modos.
 
