@@ -889,6 +889,7 @@ export class RoutinesService {
               targetReps: set.targetReps,
               targetSeconds: set.targetSeconds,
               targetLoadKg: set.targetLoadKg,
+              restSeconds: set.restSeconds ?? null,
             })),
           });
         }
@@ -1150,6 +1151,7 @@ export class RoutinesService {
             targetReps: set.targetReps ?? null,
             targetSeconds: set.targetSeconds ?? null,
             targetLoadKg: set.targetLoadKg ?? null,
+            restSeconds: set.restSeconds ?? null,
           },
         });
       }
@@ -1176,6 +1178,7 @@ export class RoutinesService {
             targetReps: item.set.targetReps ?? null,
             targetSeconds: item.set.targetSeconds ?? null,
             targetLoadKg: item.set.targetLoadKg ?? null,
+            restSeconds: item.set.restSeconds ?? null,
           },
         });
       }
@@ -1414,6 +1417,7 @@ export class RoutinesService {
           targetReps: set.targetReps ?? null,
           targetSeconds: set.targetSeconds ?? null,
           targetLoadKg: set.targetLoadKg ?? null,
+          restSeconds: set.restSeconds ?? null,
         })),
       });
     }
@@ -1506,6 +1510,7 @@ export class RoutinesService {
             targetReps: ps.targetReps,
             targetSeconds: ps.targetSeconds,
             targetLoadKg: ps.targetLoadKg !== null ? Number(ps.targetLoadKg) : null,
+            restSeconds: ps.restSeconds,
           })),
         })),
         segments: w.segments.map((segment) => this.serializeSegment(segment, segment.children)),

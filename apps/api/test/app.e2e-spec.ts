@@ -185,13 +185,31 @@ describe('Movy Backend MVP (e2e)', () => {
                 exerciseId: globalExerciseId,
                 position: 1,
                 restSeconds: 90,
-                plannedSets: [{ position: 1, type: 'WORK', targetReps: 10, targetLoadKg: 50 }],
+                plannedSets: [
+                  {
+                    position: 1,
+                    type: 'WORK',
+                    targetReps: 10,
+                    targetLoadKg: 50,
+                    restSeconds: 60,
+                  },
+                  {
+                    position: 2,
+                    type: 'WORK',
+                    targetReps: 8,
+                    targetLoadKg: 55,
+                    restSeconds: 120,
+                  },
+                ],
               },
             ],
           },
         ],
       })
       .expect(201);
+
+    expect(routineRes.body.workouts[0].exercises[0].plannedSets[0].restSeconds).toBe(60);
+    expect(routineRes.body.workouts[0].exercises[0].plannedSets[1].restSeconds).toBe(120);
 
     const routineId = routineRes.body.id as string;
     const workoutId = routineRes.body.workouts[0].id as string;
@@ -1052,6 +1070,7 @@ describe('Movy Backend MVP (e2e)', () => {
                     type: 'WORK',
                     targetReps: 12,
                     targetLoadKg: 55,
+                    restSeconds: 150,
                   },
                 ],
               },
@@ -1064,6 +1083,7 @@ describe('Movy Backend MVP (e2e)', () => {
     expect(updated.body.workouts[0].id).toBe(workoutId);
     expect(updated.body.workouts[0].exercises[0].id).toBe(workoutExerciseId);
     expect(updated.body.workouts[0].exercises[0].plannedSets[0].id).toBe(plannedSetId);
+    expect(updated.body.workouts[0].exercises[0].plannedSets[0].restSeconds).toBe(150);
     expect(updated.body.revision).toBe(2);
 
     await request(app.getHttpServer())

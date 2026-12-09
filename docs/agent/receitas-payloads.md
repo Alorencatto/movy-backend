@@ -153,19 +153,22 @@ Guarde `token` da resposta (aparece uma vez).
               "position": 1,
               "type": "WARMUP",
               "targetReps": 10,
-              "targetLoadKg": 40
+              "targetLoadKg": 40,
+              "restSeconds": 45
             },
             {
               "position": 2,
               "type": "WORK",
               "targetReps": 8,
-              "targetLoadKg": 80
+              "targetLoadKg": 80,
+              "restSeconds": 90
             },
             {
               "position": 3,
               "type": "WORK",
               "targetReps": 8,
-              "targetLoadKg": 80
+              "targetLoadKg": 80,
+              "restSeconds": 120
             }
           ]
         }
@@ -202,7 +205,8 @@ Guarde `token` da resposta (aparece uma vez).
               "position": 1,
               "type": "WORK",
               "targetReps": 10,
-              "targetLoadKg": 85
+              "targetLoadKg": 85,
+              "restSeconds": 150
             }
           ]
         }

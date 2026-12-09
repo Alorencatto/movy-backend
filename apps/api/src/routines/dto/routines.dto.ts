@@ -63,6 +63,17 @@ export class PlannedSetInputDto {
   @Min(0)
   @Max(5000)
   targetLoadKg?: number | null;
+
+  @ApiPropertyOptional({
+    example: 90,
+    minimum: 0,
+    description: 'Rest after this set, in seconds. Prefer over exercise-level restSeconds.',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(3600)
+  restSeconds?: number | null;
 }
 
 export class WorkoutExerciseInputDto {
@@ -84,7 +95,12 @@ export class WorkoutExerciseInputDto {
   @Max(200)
   position!: number;
 
-  @ApiPropertyOptional({ example: 90, minimum: 0 })
+  @ApiPropertyOptional({
+    example: 90,
+    minimum: 0,
+    description:
+      'Legacy default rest for the exercise. Prefer plannedSets[].restSeconds for per-set rest.',
+  })
   @IsOptional()
   @IsInt()
   @Min(0)

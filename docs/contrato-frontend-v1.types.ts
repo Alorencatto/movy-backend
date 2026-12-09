@@ -423,12 +423,15 @@ export interface PlannedSetView {
   targetReps: number | null;
   targetSeconds: number | null;
   targetLoadKg: number | null;
+  /** Rest after this set (0–3600). Prefer over exercise-level restSeconds. */
+  restSeconds: number | null;
 }
 
 export interface RoutineExerciseView {
   id: UUID;
   exerciseId: UUID;
   position: number;
+  /** Legacy default; prefer plannedSets[].restSeconds. */
   restSeconds: number | null;
   notes: string | null;
   exercise: {
@@ -489,6 +492,8 @@ export interface PlannedSetInput {
   targetSeconds?: number | null;
   /** 0–5000, até 2 casas. */
   targetLoadKg?: number | null;
+  /** 0–3600. Rest after this set. Prefer over exercise-level restSeconds. */
+  restSeconds?: number | null;
 }
 
 export interface WorkoutExerciseInput {
@@ -497,7 +502,7 @@ export interface WorkoutExerciseInput {
   exerciseId: UUID;
   /** 1–200. */
   position: number;
-  /** 0–3600. */
+  /** 0–3600. Legacy default; prefer plannedSets[].restSeconds. */
   restSeconds?: number | null;
   /** Máx. 1000. */
   notes?: string | null;
@@ -801,6 +806,7 @@ export interface PublicPlannedSet {
   targetReps: number | null;
   targetSeconds: number | null;
   targetLoadKg: number | null;
+  restSeconds: number | null;
 }
 
 export interface PublicExercise {

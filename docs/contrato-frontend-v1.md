@@ -452,13 +452,14 @@ interface PlannedSetView {
   targetReps: number | null;
   targetSeconds: number | null;
   targetLoadKg: number | null; // kg, número
+  restSeconds: number | null;  // descanso após esta série (0–3600); preferir sobre o do exercício
 }
 
 interface RoutineExerciseView {
   id: string;               // id do item "workout_exercise"
   exerciseId: string;
   position: number;
-  restSeconds: number | null;
+  restSeconds: number | null; // legado/default; preferir plannedSets[].restSeconds
   notes: string | null;
   exercise: {
     id: string;
@@ -687,6 +688,7 @@ interface PublicRoutine {
         targetReps: number | null;
         targetSeconds: number | null;
         targetLoadKg: number | null;
+        restSeconds: number | null;
       }>;
     }>;
     segments: Array<{
@@ -1239,7 +1241,16 @@ Cria rotina em que autor e aluno são o próprio usuário.
               "type": "WORK",
               "targetReps": 10,
               "targetSeconds": null,
-              "targetLoadKg": 40
+              "targetLoadKg": 40,
+              "restSeconds": 60
+            },
+            {
+              "position": 2,
+              "type": "WORK",
+              "targetReps": 8,
+              "targetSeconds": null,
+              "targetLoadKg": 50,
+              "restSeconds": 120
             }
           ]
         }
@@ -1369,7 +1380,8 @@ Faz **upsert** do plano com controle de concorrência otimista (não apaga o gra
               "position": 1,
               "type": "WORK",
               "targetReps": 12,
-              "targetLoadKg": 45
+              "targetLoadKg": 45,
+              "restSeconds": 90
             }
           ]
         }
@@ -1742,7 +1754,7 @@ Idempotente para link já revogado. `404 NOT_FOUND` se não pertence à rotina/u
 | Nome de treino | 1–150 |
 | Notas de exercício no treino | máx. 1000 |
 | Feedback de sessão | máx. 2000 |
-| `restSeconds` | 0–3600 |
+| `restSeconds` (exercício ou série) | 0–3600 |
 | `targetReps` | 1–1000 |
 | `targetSeconds` | 1–86400 |
 | `targetLoadKg` | 0–5000, 2 casas |
@@ -1767,6 +1779,7 @@ Idempotente para link já revogado. `404 NOT_FOUND` se não pertence à rotina/u
 - **`null` e `0` são diferentes.**
 - **`type` de série planejada é obrigatório no payload**, mesmo o banco tendo default.
 - **`plannedSets` é obrigatório dentro de exercício de rotina**, mas pode ser `[]`.
+- **`plannedSets[].restSeconds` é o descanso após aquela série.** Use valores diferentes por série quando necessário. Se for `null`, o cliente pode cair no `restSeconds` do exercício (legado).
 - **`exercises` é obrigatório dentro de workout.**
 - **`workouts` é opcional na criação e obrigatório no PUT.**
 - **Posições são únicas dentro do pai.**
@@ -1886,7 +1899,8 @@ As lacunas abaixo **não impedem começar o frontend**, mas precisam de decisão
               "type": "WORK",
               "targetReps": 10,
               "targetSeconds": null,
-              "targetLoadKg": 40.5
+              "targetLoadKg": 40.5,
+              "restSeconds": 90
             }
           ]
         }
@@ -1922,7 +1936,8 @@ As lacunas abaixo **não impedem começar o frontend**, mas precisam de decisão
               "type": "WORK",
               "targetReps": 10,
               "targetSeconds": null,
-              "targetLoadKg": 40.5
+              "targetLoadKg": 40.5,
+              "restSeconds": 90
             }
           ]
         }

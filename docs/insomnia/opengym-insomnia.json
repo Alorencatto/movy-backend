@@ -594,7 +594,7 @@
       "description": "POST /v1/me/routines",
       "body": {
         "mimeType": "application/json",
-        "text": "{\n  \"name\": \"Hipertrofia ABC\",\n  \"workouts\": [\n    {\n      \"name\": \"Treino A\",\n      \"position\": 1,\n      \"exercises\": [\n        {\n          \"exerciseId\": \"{{ _.exercise_id }}\",\n          \"position\": 1,\n          \"restSeconds\": 90,\n          \"plannedSets\": [\n            {\n              \"position\": 1,\n              \"type\": \"WORK\",\n              \"targetReps\": 10,\n              \"targetLoadKg\": 40\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+        "text": "{\n  \"name\": \"Hipertrofia ABC\",\n  \"workouts\": [\n    {\n      \"name\": \"Treino A\",\n      \"position\": 1,\n      \"exercises\": [\n        {\n          \"exerciseId\": \"{{ _.exercise_id }}\",\n          \"position\": 1,\n          \"restSeconds\": 90,\n          \"plannedSets\": [\n            {\n              \"position\": 1,\n              \"type\": \"WORK\",\n              \"targetReps\": 10,\n              \"targetLoadKg\": 40,\n              \"restSeconds\": 90\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
       }
     },
     {
@@ -653,7 +653,7 @@
       "description": "POST /v1/students/{id}/routines",
       "body": {
         "mimeType": "application/json",
-        "text": "{\n  \"name\": \"Hipertrofia ABC\",\n  \"workouts\": [\n    {\n      \"name\": \"Treino A\",\n      \"position\": 1,\n      \"exercises\": [\n        {\n          \"exerciseId\": \"{{ _.exercise_id }}\",\n          \"position\": 1,\n          \"restSeconds\": 90,\n          \"plannedSets\": [\n            {\n              \"position\": 1,\n              \"type\": \"WORK\",\n              \"targetReps\": 10,\n              \"targetLoadKg\": 40\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+        "text": "{\n  \"name\": \"Hipertrofia ABC\",\n  \"workouts\": [\n    {\n      \"name\": \"Treino A\",\n      \"position\": 1,\n      \"exercises\": [\n        {\n          \"exerciseId\": \"{{ _.exercise_id }}\",\n          \"position\": 1,\n          \"restSeconds\": 90,\n          \"plannedSets\": [\n            {\n              \"position\": 1,\n              \"type\": \"WORK\",\n              \"targetReps\": 10,\n              \"targetLoadKg\": 40,\n              \"restSeconds\": 90\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
       }
     },
     {
@@ -701,7 +701,7 @@
       "description": "PUT /v1/routines/{id}",
       "body": {
         "mimeType": "application/json",
-        "text": "{\n  \"baseRevision\": 1,\n  \"name\": \"Hipertrofia ABC - Fase 2\",\n  \"workouts\": [\n    {\n      \"name\": \"Treino A\",\n      \"position\": 1,\n      \"exercises\": [\n        {\n          \"exerciseId\": \"{{ _.exercise_id }}\",\n          \"position\": 1,\n          \"restSeconds\": 90,\n          \"plannedSets\": [\n            {\n              \"position\": 1,\n              \"type\": \"WORK\",\n              \"targetReps\": 10,\n              \"targetLoadKg\": 40\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
+        "text": "{\n  \"baseRevision\": 1,\n  \"name\": \"Hipertrofia ABC - Fase 2\",\n  \"workouts\": [\n    {\n      \"name\": \"Treino A\",\n      \"position\": 1,\n      \"exercises\": [\n        {\n          \"exerciseId\": \"{{ _.exercise_id }}\",\n          \"position\": 1,\n          \"restSeconds\": 90,\n          \"plannedSets\": [\n            {\n              \"position\": 1,\n              \"type\": \"WORK\",\n              \"targetReps\": 10,\n              \"targetLoadKg\": 40,\n              \"restSeconds\": 90\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}"
       }
     },
     {

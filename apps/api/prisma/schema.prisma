@@ -393,6 +393,8 @@ model PlannedSet {
   targetReps        Int?           @map("target_reps")
   targetSeconds     Int?           @map("target_seconds")
   targetLoadKg      Decimal?       @map("target_load_kg") @db.Decimal(8, 2)
+  /// Rest after this set, in seconds. Prefer this over WorkoutExercise.restSeconds.
+  restSeconds       Int?           @map("rest_seconds")
 
   workoutExercise WorkoutExercise @relation(fields: [workoutExerciseId], references: [id], onDelete: Cascade)
   sessionSets     SessionSet[]

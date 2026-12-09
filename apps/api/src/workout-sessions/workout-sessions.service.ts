@@ -262,6 +262,7 @@ export class WorkoutSessionsService {
             targetReps: ps.targetReps,
             targetSeconds: ps.targetSeconds,
             targetLoadKg: ps.targetLoadKg !== null ? Number(ps.targetLoadKg) : null,
+            restSeconds: ps.restSeconds,
           })),
         })),
         segments: workout.segments.map((segment) => ({

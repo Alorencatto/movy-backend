@@ -71,7 +71,7 @@ User (PERSONAL | TRAINEE)
 
 | modality | runType | Conteúdo |
 |---|---|---|
-| `STRENGTH` (default) | `null` | `exercises[]` com `plannedSets` |
+| `STRENGTH` (default) | `null` | `exercises[]` com `plannedSets` (cada série pode ter `restSeconds` próprio) |
 | `RUNNING` | obrigatório (`EASY\|TEMPO\|INTERVAL\|LONG\|RECOVERY\|CUSTOM`) | `segments[]` (não vazio); `exercises` deve ser `[]` |
 
 ### Agenda/programação do workout

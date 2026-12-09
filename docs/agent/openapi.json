@@ -3001,6 +3001,12 @@
             "type": "object",
             "example": 40.5,
             "minimum": 0
+          },
+          "restSeconds": {
+            "type": "object",
+            "example": 90,
+            "minimum": 0,
+            "description": "Rest after this set, in seconds. Prefer over exercise-level restSeconds."
           }
         },
         "required": [
@@ -3028,7 +3034,8 @@
           "restSeconds": {
             "type": "object",
             "example": 90,
-            "minimum": 0
+            "minimum": 0,
+            "description": "Legacy default rest for the exercise. Prefer plannedSets[].restSeconds."
           },
           "notes": {
             "type": "object",
@@ -3807,6 +3814,11 @@
           "targetLoadKg": {
             "type": "number",
             "nullable": true
+          },
+          "restSeconds": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Rest after this set, in seconds"
           }
         }
       },
