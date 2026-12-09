@@ -76,7 +76,11 @@ export const envSchema = z.object({
   THROTTLE_LIMIT: z.coerce.number().int().min(1).default(120),
   AUTH_THROTTLE_LIMIT: z.coerce.number().int().min(1).default(20),
   PUBLIC_THROTTLE_LIMIT: z.coerce.number().int().min(1).default(60),
-  /** Strava OAuth + sync. Optional in development/test; required in production. */
+  /**
+   * Strava OAuth + sync. Optional in all environments.
+   * When unset, Strava routes return 503 STRAVA_NOT_CONFIGURED.
+   * If any core Strava var is set, the full core set is required (all-or-nothing).
+   */
   STRAVA_CLIENT_ID: z.string().min(1).optional(),
   STRAVA_CLIENT_SECRET: z.string().min(1).optional(),
   STRAVA_REDIRECT_URI: z.string().url().optional(),
@@ -92,7 +96,7 @@ export const envSchema = z.object({
   STRAVA_SYNC_POLL_INTERVAL_MS: z.coerce.number().int().min(0).max(600_000).default(0),
   STRAVA_CONSENT_POLICY_VERSION: z.string().min(1).default('2026-12-09'),
   MOVY_APP_STRAVA_REDIRECT: z.string().min(1).default('movy://integrations/strava'),
-  /** Vercel Cron authentication secret (optional; used with x-vercel-cron). */
+  /** Optional auth for external/manual worker triggers. */
   CRON_SECRET: z.string().min(1).optional(),
 });
 
@@ -161,18 +165,20 @@ export function validateEnv(config: Record<string, unknown>): EnvConfig {
     }
   }
 
-  if (parsed.data.NODE_ENV === 'production') {
-    const missing = [
-      !parsed.data.STRAVA_CLIENT_ID ? 'STRAVA_CLIENT_ID' : null,
-      !parsed.data.STRAVA_CLIENT_SECRET ? 'STRAVA_CLIENT_SECRET' : null,
-      !parsed.data.STRAVA_REDIRECT_URI ? 'STRAVA_REDIRECT_URI' : null,
-      !parsed.data.STRAVA_WEBHOOK_VERIFY_TOKEN ? 'STRAVA_WEBHOOK_VERIFY_TOKEN' : null,
-      !parsed.data.STRAVA_TOKEN_ENCRYPTION_KEY ? 'STRAVA_TOKEN_ENCRYPTION_KEY' : null,
-      !parsed.data.STRAVA_WORKER_SECRET ? 'STRAVA_WORKER_SECRET' : null,
-    ].filter(Boolean);
+  const stravaCore = [
+    { key: 'STRAVA_CLIENT_ID', value: parsed.data.STRAVA_CLIENT_ID },
+    { key: 'STRAVA_CLIENT_SECRET', value: parsed.data.STRAVA_CLIENT_SECRET },
+    { key: 'STRAVA_REDIRECT_URI', value: parsed.data.STRAVA_REDIRECT_URI },
+    { key: 'STRAVA_WEBHOOK_VERIFY_TOKEN', value: parsed.data.STRAVA_WEBHOOK_VERIFY_TOKEN },
+    { key: 'STRAVA_TOKEN_ENCRYPTION_KEY', value: parsed.data.STRAVA_TOKEN_ENCRYPTION_KEY },
+    { key: 'STRAVA_WORKER_SECRET', value: parsed.data.STRAVA_WORKER_SECRET },
+  ];
+  const anyStravaSet = stravaCore.some((item) => Boolean(item.value));
+  if (anyStravaSet) {
+    const missing = stravaCore.filter((item) => !item.value).map((item) => item.key);
     if (missing.length > 0) {
       throw new Error(
-        `Invalid environment configuration: ${missing.join(', ')} required in production.`,
+        `Invalid environment configuration: ${missing.join(', ')} required when enabling Strava.`,
       );
     }
   }

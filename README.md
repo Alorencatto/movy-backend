@@ -69,7 +69,7 @@ Endpoints iguais aos de rotina (`POST/PUT /routines`, copy, activate, share, off
 
 - `POST /v1/me/run-sessions` — registra execução (`APP`/`MANUAL`) com idempotência por UUID.
 - Integração Strava: OAuth, webhook, backfill, matching atividade→treino. Spec: [`docs/spec-strava-integracao-v1.md`](docs/spec-strava-integracao-v1.md), ADR [`docs/decisions/0003-strava-run-execution.md`](docs/decisions/0003-strava-run-execution.md).
-- Em development, sem `STRAVA_*` as rotas de integração retornam `503 STRAVA_NOT_CONFIGURED`.
+- Sem `STRAVA_*` (dev ou prod), as rotas de integração retornam `503 STRAVA_NOT_CONFIGURED`.
 - Worker: `POST /v1/internal/strava/worker` (disparo manual/externo; cron Vercel removido).
 - Métricas Strava ficam restritas ao atleta; `GET /students/:id/run-sessions` exclui `source=STRAVA`.
 

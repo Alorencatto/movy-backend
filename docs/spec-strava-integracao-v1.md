@@ -76,4 +76,4 @@ Consentimento + versão; disconnect chama deauthorize + purga física de `Extern
 
 `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`, `STRAVA_REDIRECT_URI`, `STRAVA_WEBHOOK_VERIFY_TOKEN`, `STRAVA_WEBHOOK_SUBSCRIPTION_ID`, `STRAVA_TOKEN_ENCRYPTION_KEY`, `STRAVA_TOKEN_KEY_VERSION`, `STRAVA_API_BASE_URL`, `STRAVA_BACKFILL_DAYS`, `STRAVA_BACKFILL_REQUESTS_PER_TICK`, `STRAVA_WORKER_SECRET`, `STRAVA_SYNC_POLL_INTERVAL_MS`, `MOVY_APP_STRAVA_REDIRECT`, `CRON_SECRET`.
 
-Em development sem chaves: rotas Strava retornam `503 STRAVA_NOT_CONFIGURED`. Em production: obrigatórias.
+Sem chaves (dev ou prod): rotas Strava retornam `503 STRAVA_NOT_CONFIGURED`. Se qualquer variável core Strava for definida, o conjunto completo é obrigatório.

@@ -32,26 +32,31 @@ describe('env.schema', () => {
         AUTH_DISABLED: 'TRUE',
         DATABASE_URL: 'postgresql://opengym:opengym@localhost:5433/opengym',
         JWT_ACCESS_SECRET: 'a-very-secure-secret-with-at-least-32-chars',
-        STRAVA_CLIENT_ID: '123',
-        STRAVA_CLIENT_SECRET: 'secret',
-        STRAVA_REDIRECT_URI: 'https://api.movy.app/v1/integrations/strava/callback',
-        STRAVA_WEBHOOK_VERIFY_TOKEN: 'a'.repeat(32),
-        STRAVA_TOKEN_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
-        STRAVA_WORKER_SECRET: 'b'.repeat(32),
       }).AUTH_DISABLED,
     ).toBe(true);
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
 
-  it('requires Strava credentials in production', () => {
+  it('allows production without Strava (routes return STRAVA_NOT_CONFIGURED)', () => {
     expect(() =>
       validateEnv({
         NODE_ENV: 'production',
         DATABASE_URL: 'postgresql://opengym:opengym@localhost:5433/opengym',
         JWT_ACCESS_SECRET: 'a-very-secure-secret-with-at-least-32-chars',
       }),
-    ).toThrow(/STRAVA_CLIENT_ID/);
+    ).not.toThrow();
+  });
+
+  it('requires the full Strava core set when any Strava var is present', () => {
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://opengym:opengym@localhost:5433/opengym',
+        JWT_ACCESS_SECRET: 'a-very-secure-secret-with-at-least-32-chars',
+        STRAVA_CLIENT_ID: '123',
+      }),
+    ).toThrow(/STRAVA_CLIENT_SECRET/);
   });
 
   it('rejects missing DATABASE_URL or short JWT_ACCESS_SECRET', () => {
