@@ -134,6 +134,27 @@ export class SubmitWorkoutSessionDto {
   @MaxLength(2000)
   feedback?: string | null;
 
+  @ApiPropertyOptional({ example: 128, minimum: 30, maximum: 250, nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(30)
+  @Max(250)
+  avgHeartRate?: number | null;
+
+  @ApiPropertyOptional({ example: 171, minimum: 30, maximum: 250, nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(30)
+  @Max(250)
+  maxHeartRate?: number | null;
+
+  @ApiPropertyOptional({ example: 312, minimum: 0, maximum: 5000, nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(5000)
+  calories?: number | null;
+
   @ApiProperty({ type: [SubmitSessionExerciseDto] })
   @IsArray()
   @ArrayMinSize(1)
@@ -158,4 +179,25 @@ export class PatchWorkoutSessionDto {
   @IsString()
   @MaxLength(2000)
   feedback?: string | null;
+
+  @ApiPropertyOptional({ example: 128, minimum: 30, maximum: 250, nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(30)
+  @Max(250)
+  avgHeartRate?: number | null;
+
+  @ApiPropertyOptional({ example: 171, minimum: 30, maximum: 250, nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(30)
+  @Max(250)
+  maxHeartRate?: number | null;
+
+  @ApiPropertyOptional({ example: 312, minimum: 0, maximum: 5000, nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(5000)
+  calories?: number | null;
 }

@@ -897,6 +897,7 @@ describe('Movy Backend MVP (e2e)', () => {
     expect(accepted.body.trainer).toEqual({
       id: trainer.id,
       name: 'Phase0 Trainer',
+      avatar: null,
     });
 
     const trainers = await request(app.getHttpServer())
@@ -2276,5 +2277,343 @@ describe('Movy Backend MVP (e2e)', () => {
       .delete(`/v1/me/workout-completions/${byStudent.body.id}`)
       .set('Authorization', `Bearer ${student.accessToken}`)
       .expect(200);
+  });
+
+  it('Test 17: Phase 1 — Strength HR/calories, Student & dual-role calendar, Personal run detail & GPS route', async () => {
+    const masterTrainer = await registerUser('Master Coach', 'p1-master', ['PERSONAL']);
+    const dualCoachStudent = await registerUser('Dual Coach+Student', 'p1-dual', [
+      'PERSONAL',
+      'TRAINEE',
+    ]);
+    const student = await registerUser('Phase1 Student', 'p1-student', ['TRAINEE']);
+
+    // Link masterTrainer -> dualCoachStudent (dual is a TRAINEE here)
+    const inv1 = await request(app.getHttpServer())
+      .post('/v1/invitations')
+      .set('Authorization', `Bearer ${masterTrainer.accessToken}`)
+      .send({})
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/v1/invitations/accept')
+      .set('Authorization', `Bearer ${dualCoachStudent.accessToken}`)
+      .send({ token: inv1.body.token })
+      .expect(200);
+
+    // Link dualCoachStudent -> student (dual is a PERSONAL here)
+    const inv2 = await request(app.getHttpServer())
+      .post('/v1/invitations')
+      .set('Authorization', `Bearer ${dualCoachStudent.accessToken}`)
+      .send({})
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/v1/invitations/accept')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ token: inv2.body.token })
+      .expect(200);
+
+    // Prescribe routine for student (strength + dated run)
+    const studentRoutine = await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/routines`)
+      .set('Authorization', `Bearer ${dualCoachStudent.accessToken}`)
+      .send({
+        name: 'Plano Fase 1 Aluno',
+        workouts: [
+          {
+            name: 'Pernas Watch',
+            position: 1,
+            modality: 'STRENGTH',
+            scheduledDate: '2026-12-15',
+            exercises: [
+              {
+                exerciseId: globalExerciseId,
+                position: 1,
+                plannedSets: [{ position: 1, type: 'WORK', targetReps: 10 }],
+              },
+            ],
+          },
+          {
+            name: 'Longão 10 km',
+            position: 2,
+            modality: 'RUNNING',
+            runType: 'LONG',
+            scheduledDate: '2026-12-16',
+            exercises: [],
+            segments: [{ position: 1, role: 'WORK', targetDistanceMeters: 10000 }],
+          },
+        ],
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post(`/v1/routines/${studentRoutine.body.id}/activate`)
+      .set('Authorization', `Bearer ${dualCoachStudent.accessToken}`)
+      .expect(200);
+
+    const strengthWorkoutId = studentRoutine.body.workouts[0].id as string;
+    const runWorkoutId = studentRoutine.body.workouts[1].id as string;
+
+    // Prescribe routine for dualCoachStudent (as TRAINEE of masterTrainer)
+    const dualRoutine = await request(app.getHttpServer())
+      .post(`/v1/students/${dualCoachStudent.id}/routines`)
+      .set('Authorization', `Bearer ${masterTrainer.accessToken}`)
+      .send({
+        name: 'Plano Próprio Dual',
+        workouts: [
+          {
+            name: 'Tiros Dual',
+            position: 1,
+            modality: 'RUNNING',
+            runType: 'INTERVAL',
+            scheduledDate: '2026-12-16',
+            exercises: [],
+            segments: [{ position: 1, role: 'WORK', targetDistanceMeters: 5000 }],
+          },
+        ],
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post(`/v1/routines/${dualRoutine.body.id}/activate`)
+      .set('Authorization', `Bearer ${masterTrainer.accessToken}`)
+      .expect(200);
+
+    // Schedule in-person classes for both relationships on 2026-12-15
+    await request(app.getHttpServer())
+      .post('/v1/me/in-person-classes')
+      .set('Authorization', `Bearer ${dualCoachStudent.accessToken}`)
+      .send({
+        studentId: student.id,
+        startsAt: '2026-12-15T10:00:00.000Z',
+        endsAt: '2026-12-15T11:00:00.000Z',
+        title: 'Aula com Dual',
+        location: 'Academia X',
+      })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/v1/me/in-person-classes')
+      .set('Authorization', `Bearer ${masterTrainer.accessToken}`)
+      .send({
+        studentId: dualCoachStudent.id,
+        startsAt: '2026-12-15T14:00:00.000Z',
+        endsAt: '2026-12-15T15:00:00.000Z',
+        title: 'Aula com Master',
+        location: 'Studio Master',
+      })
+      .expect(201);
+
+    // --- 5. Heart rate & calories in strength sessions ---
+    await request(app.getHttpServer())
+      .post('/v1/me/workout-sessions')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({
+        id: randomUUID(),
+        workoutId: strengthWorkoutId,
+        routineRevision: 1,
+        workoutNameSnapshot: 'Pernas Watch',
+        startedAt: '2026-12-15T12:00:00.000Z',
+        finishedAt: '2026-12-15T12:50:00.000Z',
+        avgHeartRate: 20, // invalid (< 30)
+        exercises: [
+          {
+            id: randomUUID(),
+            exerciseId: globalExerciseId,
+            nameSnapshot: 'Agachamento',
+            position: 1,
+            sets: [{ id: randomUUID(), position: 1, type: 'WORK', reps: 10, loadKg: 60 }],
+          },
+        ],
+      })
+      .expect(400);
+
+    const strengthSessionId = randomUUID();
+    const strengthCreated = await request(app.getHttpServer())
+      .post('/v1/me/workout-sessions')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({
+        id: strengthSessionId,
+        workoutId: strengthWorkoutId,
+        routineRevision: 1,
+        workoutNameSnapshot: 'Pernas Watch',
+        startedAt: '2026-12-15T12:00:00.000Z',
+        finishedAt: '2026-12-15T12:50:00.000Z',
+        avgHeartRate: 128,
+        maxHeartRate: 171,
+        calories: 312,
+        exercises: [
+          {
+            id: randomUUID(),
+            exerciseId: globalExerciseId,
+            nameSnapshot: 'Agachamento',
+            position: 1,
+            sets: [{ id: randomUUID(), position: 1, type: 'WORK', reps: 10, loadKg: 60 }],
+          },
+        ],
+      })
+      .expect(201);
+
+    expect(strengthCreated.body.avgHeartRate).toBe(128);
+    expect(strengthCreated.body.maxHeartRate).toBe(171);
+    expect(strengthCreated.body.calories).toBe(312);
+
+    const trainerSessionList = await request(app.getHttpServer())
+      .get(`/v1/students/${student.id}/workout-sessions`)
+      .set('Authorization', `Bearer ${dualCoachStudent.accessToken}`)
+      .expect(200);
+    expect(trainerSessionList.body.items[0].avgHeartRate).toBe(128);
+    expect(trainerSessionList.body.items[0].maxHeartRate).toBe(171);
+    expect(trainerSessionList.body.items[0].calories).toBe(312);
+
+    // --- 4. Calendar for TRAINEE & dual-role PERSONAL+TRAINEE ---
+    const studentCalendar = await request(app.getHttpServer())
+      .get('/v1/me/calendar')
+      .query({ from: '2026-12-15', to: '2026-12-16' })
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+
+    const sDay15 = studentCalendar.body.days.find((d: { date: string }) => d.date === '2026-12-15');
+    const sDay16 = studentCalendar.body.days.find((d: { date: string }) => d.date === '2026-12-16');
+    expect(sDay15.inPersonClasses).toHaveLength(1);
+    expect(sDay15.inPersonClasses[0].scope).toBe('TRAINEE');
+    expect(sDay15.inPersonClasses[0].trainer.id).toBe(dualCoachStudent.id);
+    expect(sDay15.inPersonClasses[0].trainer.name).toBe('Dual Coach+Student');
+    expect(sDay15.inPersonClasses[0].location).toBe('Academia X');
+    expect(sDay15.proposedWorkouts).toHaveLength(1);
+    expect(sDay15.proposedWorkouts[0].scope).toBe('TRAINEE');
+    expect(sDay15.proposedWorkouts[0].isCompleted).toBe(true);
+    expect(sDay15.proposedWorkouts[0].hasDetailedSession).toBe(true);
+    expect(sDay16.proposedWorkouts).toHaveLength(1);
+    expect(sDay16.proposedWorkouts[0].workoutName).toBe('Longão 10 km');
+    expect(sDay16.proposedWorkouts[0].scheduleSource).toBe('DATE');
+
+    const dualCalendar = await request(app.getHttpServer())
+      .get('/v1/me/calendar')
+      .query({ from: '2026-12-15', to: '2026-12-16' })
+      .set('Authorization', `Bearer ${dualCoachStudent.accessToken}`)
+      .expect(200);
+
+    const dDay15 = dualCalendar.body.days.find((d: { date: string }) => d.date === '2026-12-15');
+    const dDay16 = dualCalendar.body.days.find((d: { date: string }) => d.date === '2026-12-16');
+    // Dual user sees BOTH personal and trainee classes on Dec 15 distinguished by scope
+    expect(dDay15.inPersonClasses).toHaveLength(2);
+    expect(
+      dDay15.inPersonClasses.map((c: { scope: string }) => c.scope).sort(),
+    ).toEqual(['PERSONAL', 'TRAINEE']);
+    // Dual user sees BOTH student's run (PERSONAL) and own run (TRAINEE) on Dec 16
+    expect(dDay16.proposedWorkouts).toHaveLength(2);
+    expect(
+      dDay16.proposedWorkouts.find((w: { scope: string }) => w.scope === 'PERSONAL').workoutName,
+    ).toBe('Longão 10 km');
+    expect(
+      dDay16.proposedWorkouts.find((w: { scope: string }) => w.scope === 'TRAINEE').workoutName,
+    ).toBe('Tiros Dual');
+
+    // --- 2. Run GPS route & personal run session detail ---
+    const runSessionId = randomUUID();
+    const polyline = '_p~iF~ps|U_ulLnnqC_mqNvxq`@';
+    const runPayload = {
+      id: runSessionId,
+      source: 'APP',
+      workoutId: runWorkoutId,
+      workoutNameSnapshot: 'Longão 10 km',
+      startedAt: '2026-12-16T09:00:00.000Z',
+      finishedAt: '2026-12-16T09:50:00.000Z',
+      feedback: 'Ritmo encaixado',
+      distanceMeters: 10000,
+      movingSeconds: 3000,
+      elapsedSeconds: 3050,
+      avgHeartRate: 156,
+      maxHeartRate: 178,
+      calories: 640,
+      route: {
+        polyline,
+        trimmedMeters: 200,
+      },
+      segments: [
+        {
+          id: randomUUID(),
+          position: 1,
+          kind: 'LAP',
+          distanceMeters: 5000,
+          durationSeconds: 1510,
+          avgPaceSecPerKm: 302,
+          avgHeartRate: 152,
+        },
+        {
+          id: randomUUID(),
+          position: 2,
+          kind: 'LAP',
+          distanceMeters: 5000,
+          durationSeconds: 1490,
+          avgPaceSecPerKm: 298,
+          avgHeartRate: 160,
+        },
+      ],
+    };
+
+    const runCreated = await request(app.getHttpServer())
+      .post('/v1/me/run-sessions')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send(runPayload)
+      .expect(201);
+
+    expect(runCreated.body.run.route).toEqual({ polyline });
+
+    const ownRunDetail = await request(app.getHttpServer())
+      .get(`/v1/me/run-sessions/${runSessionId}`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+    expect(ownRunDetail.body.run.route).toEqual({ polyline });
+    expect(ownRunDetail.body.run.segments).toHaveLength(2);
+
+    const trainerRunDetail = await request(app.getHttpServer())
+      .get(`/v1/students/${student.id}/run-sessions/${runSessionId}`)
+      .set('Authorization', `Bearer ${dualCoachStudent.accessToken}`)
+      .expect(200);
+    expect(trainerRunDetail.body.feedback).toBe('Ritmo encaixado');
+    expect(trainerRunDetail.body.run.avgHeartRate).toBe(156);
+    expect(trainerRunDetail.body.run.calories).toBe(640);
+    expect(trainerRunDetail.body.run.route).toEqual({ polyline });
+    expect(trainerRunDetail.body.run.segments).toHaveLength(2);
+
+    // Unlinked trainer cannot access student run detail
+    await request(app.getHttpServer())
+      .get(`/v1/students/${student.id}/run-sessions/${runSessionId}`)
+      .set('Authorization', `Bearer ${masterTrainer.accessToken}`)
+      .expect(404);
+
+    // STRAVA-sourced run omits metrics (run: null) when viewed by personal
+    const stravaSessionId = randomUUID();
+    await prisma.workoutSession.create({
+      data: {
+        id: stravaSessionId,
+        traineeId: student.id,
+        workoutId: runWorkoutId,
+        routineId: studentRoutine.body.id,
+        workoutNameSnapshot: 'Corrida Strava',
+        modality: 'RUNNING',
+        startedAt: new Date('2026-12-17T08:00:00.000Z'),
+        finishedAt: new Date('2026-12-17T08:30:00.000Z'),
+        status: 'COMPLETED',
+        requestHash: sha256Hex(`strava-${stravaSessionId}`),
+        runData: {
+          create: {
+            source: 'STRAVA',
+            distanceMeters: 6000,
+            movingSeconds: 1800,
+            elapsedSeconds: 1850,
+            avgHeartRate: 162,
+            calories: 420,
+          },
+        },
+      },
+    });
+
+    const stravaPersonalView = await request(app.getHttpServer())
+      .get(`/v1/students/${student.id}/run-sessions/${stravaSessionId}`)
+      .set('Authorization', `Bearer ${dualCoachStudent.accessToken}`)
+      .expect(200);
+    expect(stravaPersonalView.body.id).toBe(stravaSessionId);
+    expect(stravaPersonalView.body.run).toBeNull();
   });
 });

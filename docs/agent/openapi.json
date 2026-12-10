@@ -1001,7 +1001,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Calendar days in trainer timezone"
+            "description": "Calendar days in user timezone with item scope"
           },
           "400": {
             "description": "Invalid or too large from/to window"
@@ -1012,7 +1012,7 @@
             "bearer": []
           }
         ],
-        "summary": "Aggregated trainer calendar: in-person classes + proposed workouts from ACTIVE plans",
+        "summary": "Aggregated calendar for PERSONAL and/or TRAINEE: in-person classes + proposed workouts from ACTIVE plans",
         "tags": [
           "Calendar"
         ]
@@ -2526,6 +2526,43 @@
           }
         ],
         "summary": "List student run sessions (excludes STRAVA-sourced metrics)",
+        "tags": [
+          "Run Sessions"
+        ]
+      }
+    },
+    "/v1/students/{id}/run-sessions/{sessionId}": {
+      "get": {
+        "operationId": "RunsController_getStudentDetail",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sessionId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get student run session detail (same shape as GET /me/run-sessions/:id; omits metrics when source is STRAVA)",
         "tags": [
           "Run Sessions"
         ]
@@ -4348,6 +4385,27 @@
             "example": "Treino concluído",
             "nullable": true
           },
+          "avgHeartRate": {
+            "type": "object",
+            "example": 128,
+            "minimum": 30,
+            "maximum": 250,
+            "nullable": true
+          },
+          "maxHeartRate": {
+            "type": "object",
+            "example": 171,
+            "minimum": 30,
+            "maximum": 250,
+            "nullable": true
+          },
+          "calories": {
+            "type": "object",
+            "example": 312,
+            "minimum": 0,
+            "maximum": 5000,
+            "nullable": true
+          },
           "exercises": {
             "type": "array",
             "items": {
@@ -4379,6 +4437,27 @@
           "feedback": {
             "type": "object",
             "example": "Ajuste de horário",
+            "nullable": true
+          },
+          "avgHeartRate": {
+            "type": "object",
+            "example": 128,
+            "minimum": 30,
+            "maximum": 250,
+            "nullable": true
+          },
+          "maxHeartRate": {
+            "type": "object",
+            "example": 171,
+            "minimum": 30,
+            "maximum": 250,
+            "nullable": true
+          },
+          "calories": {
+            "type": "object",
+            "example": 312,
+            "minimum": 0,
+            "maximum": 5000,
             "nullable": true
           }
         }
@@ -4439,6 +4518,26 @@
           "id",
           "position",
           "kind"
+        ]
+      },
+      "SubmitRunRouteDto": {
+        "type": "object",
+        "properties": {
+          "polyline": {
+            "type": "string",
+            "description": "Google encoded polyline (precision 5)",
+            "example": "_p~iF~ps|U_ulLnnqC_mqNvxq`@"
+          },
+          "trimmedMeters": {
+            "type": "object",
+            "description": "Meters trimmed from start/end on client for privacy",
+            "example": 200,
+            "minimum": 0,
+            "nullable": true
+          }
+        },
+        "required": [
+          "polyline"
         ]
       },
       "SubmitRunSessionDto": {
@@ -4529,6 +4628,15 @@
             "items": {
               "$ref": "#/components/schemas/SubmitRunSegmentDto"
             }
+          },
+          "route": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SubmitRunRouteDto"
+              }
+            ]
           }
         },
         "required": [

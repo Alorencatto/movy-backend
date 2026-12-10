@@ -707,6 +707,12 @@ export interface SubmitWorkoutSessionRequest {
   finishedAt: ISODateString;
   /** Máx. 2000. */
   feedback?: string | null;
+  /** Inteiro 30–250, ou null. */
+  avgHeartRate?: number | null;
+  /** Inteiro 30–250, ou null. */
+  maxHeartRate?: number | null;
+  /** Inteiro 0–5000, ou null. */
+  calories?: number | null;
   /** Ao menos 1. */
   exercises: SubmitSessionExerciseRequest[];
 }
@@ -743,6 +749,9 @@ export interface WorkoutSessionView {
   finishedAt: ISODateString;
   status: WorkoutSessionStatus;
   feedback: string | null;
+  avgHeartRate: number | null;
+  maxHeartRate: number | null;
+  calories: number | null;
   editedAt: ISODateString | null;
   createdAt: ISODateString;
   exercises: SessionExerciseView[];
@@ -1000,14 +1009,19 @@ export interface HealthMetricsSessionSummaryResponse {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Calendário do personal (aulas presenciais + treinos propostos)             */
+/* Calendário (PERSONAL e/ou TRAINEE: aulas presenciais + treinos propostos)  */
 /* -------------------------------------------------------------------------- */
 
-export interface InPersonClassStudentSummary {
+export type CalendarItemScope = 'PERSONAL' | 'TRAINEE';
+
+export interface InPersonClassParticipantSummary {
   id: UUID;
   name: string;
   avatar: ProfileAvatarView | null;
 }
+
+/** @deprecated Use InPersonClassParticipantSummary */
+export type InPersonClassStudentSummary = InPersonClassParticipantSummary;
 
 export interface InPersonClassView {
   id: UUID;
@@ -1021,7 +1035,13 @@ export interface InPersonClassView {
   notes: string | null;
   createdAt: ISODateString;
   updatedAt: ISODateString;
-  student: InPersonClassStudentSummary;
+  trainer: InPersonClassParticipantSummary;
+  student: InPersonClassParticipantSummary;
+}
+
+export interface CalendarInPersonClassView extends InPersonClassView {
+  /** Distingue se o item vem da atuação como PERSONAL ou como TRAINEE. */
+  scope: CalendarItemScope;
 }
 
 export interface CreateInPersonClassRequest {
@@ -1044,6 +1064,8 @@ export interface PatchInPersonClassRequest {
 }
 
 export interface CalendarProposedWorkout {
+  /** Distingue se o item vem da atuação como PERSONAL ou como TRAINEE. */
+  scope: CalendarItemScope;
   studentId: UUID;
   studentName: string;
   studentAvatar: ProfileAvatarView | null;
@@ -1087,9 +1109,9 @@ export interface WorkoutCompletionView {
 }
 
 export interface CalendarDayView {
-  /** YYYY-MM-DD no timezone do personal. */
+  /** YYYY-MM-DD no timezone resolvido na resposta. */
   date: string;
-  inPersonClasses: InPersonClassView[];
+  inPersonClasses: CalendarInPersonClassView[];
   proposedWorkouts: CalendarProposedWorkout[];
 }
 
@@ -1098,5 +1120,103 @@ export interface TrainerCalendarResponse {
   from: string;
   to: string;
   days: CalendarDayView[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Corrida (execução, detalhe para personal e percurso GPS)                   */
+/* -------------------------------------------------------------------------- */
+
+export interface SubmitRunRouteRequest {
+  /** Google encoded polyline (precisão 5). */
+  polyline: string;
+  /** Metros removidos no início/fim pelo app por privacidade. */
+  trimmedMeters?: number | null;
+}
+
+export interface SubmitRunSegmentRequest {
+  id: UUID;
+  position: number;
+  kind: string;
+  targetSegmentId?: UUID | null;
+  distanceMeters?: number | null;
+  durationSeconds?: number | null;
+  avgPaceSecPerKm?: number | null;
+  avgHeartRate?: number | null;
+  maxHeartRate?: number | null;
+  elevationGainM?: number | null;
+}
+
+export interface SubmitRunSessionRequest {
+  id: UUID;
+  source: 'APP' | 'MANUAL';
+  workoutId?: UUID | null;
+  routineRevision?: number | null;
+  workoutNameSnapshot: string;
+  startedAt: ISODateString;
+  finishedAt: ISODateString;
+  feedback?: string | null;
+  distanceMeters: number;
+  movingSeconds: number;
+  elapsedSeconds: number;
+  avgPaceSecPerKm?: number | null;
+  bestPaceSecPerKm?: number | null;
+  avgHeartRate?: number | null;
+  maxHeartRate?: number | null;
+  elevationGainM?: number | null;
+  calories?: number | null;
+  route?: SubmitRunRouteRequest | null;
+  segments?: SubmitRunSegmentRequest[];
+}
+
+export interface RunRouteView {
+  polyline: string;
+}
+
+export interface RunSegmentView {
+  id: UUID;
+  position: number;
+  kind: string;
+  targetSegmentId: UUID | null;
+  distanceMeters: number | null;
+  durationSeconds: number | null;
+  avgPaceSecPerKm: number | null;
+  avgHeartRate: number | null;
+  maxHeartRate: number | null;
+  elevationGainM: number | null;
+}
+
+export interface RunSessionDataView {
+  id: UUID;
+  source: 'APP' | 'MANUAL' | 'STRAVA';
+  externalActivityId: UUID | null;
+  distanceMeters: number;
+  movingSeconds: number;
+  elapsedSeconds: number;
+  avgPaceSecPerKm: number | null;
+  bestPaceSecPerKm: number | null;
+  avgHeartRate: number | null;
+  maxHeartRate: number | null;
+  elevationGainM: number | null;
+  calories: number | null;
+  route: RunRouteView | null;
+  segments: RunSegmentView[];
+}
+
+export interface RunSessionView {
+  id: UUID;
+  traineeId: UUID;
+  routineId: UUID | null;
+  workoutId: UUID | null;
+  routineRevision: number | null;
+  workoutNameSnapshot: string;
+  modality: 'RUNNING';
+  startedAt: ISODateString;
+  finishedAt: ISODateString;
+  status: WorkoutSessionStatus;
+  feedback: string | null;
+  runDataRemovedAt: ISODateString | null;
+  createdAt: ISODateString;
+  /** null quando runDataRemovedAt está preenchido ou para personal em fonte STRAVA. */
+  run: RunSessionDataView | null;
 }
 

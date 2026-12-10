@@ -525,6 +525,9 @@ model WorkoutSession {
   finishedAt          DateTime             @map("finished_at") @db.Timestamptz(6)
   status              WorkoutSessionStatus @default(COMPLETED)
   feedback            String?              @db.Text
+  avgHeartRate        Int?                 @map("avg_heart_rate")
+  maxHeartRate        Int?                 @map("max_heart_rate")
+  calories            Int?
   requestHash         String               @map("request_hash") @db.VarChar(64)
   editedAt            DateTime?            @map("edited_at") @db.Timestamptz(6)
   runDataRemovedAt    DateTime?            @map("run_data_removed_at") @db.Timestamptz(6)
@@ -793,6 +796,8 @@ model SessionRun {
   maxHeartRate       Int?               @map("max_heart_rate")
   elevationGainM     Int?               @map("elevation_gain_m")
   calories           Int?
+  routePolyline      String?            @map("route_polyline") @db.Text
+  routeTrimmedMeters Int?               @map("route_trimmed_meters")
   dataRemovedAt      DateTime?          @map("data_removed_at") @db.Timestamptz(6)
   createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
