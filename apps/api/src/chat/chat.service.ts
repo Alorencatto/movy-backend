@@ -1,13 +1,17 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ErrorCode } from '@open-gym/domain';
+import { Prisma } from '@prisma/client';
 import { AppException } from '../common/errors/app.exception';
 import { buildPaginatedResponse, decodeCursor } from '../common/pagination/cursor';
 import type { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
+import type { EnvConfig } from '../config/env.schema';
 import { PrismaService } from '../database/prisma.service';
+import { EMAIL_PROVIDER, type EmailProvider } from '../email/email.types';
 import { NotificationType } from '../notifications/push.types';
 import { NotificationsService } from '../notifications/notifications.service';
 import { RelationshipsService } from '../relationships/relationships.service';
-import type { SendChatMessageDto } from './dto/chat.dto';
+import type { ReportChatMessageDto, SendChatMessageDto } from './dto/chat.dto';
 
 interface MessageCursor {
   createdAt: string;
@@ -16,11 +20,18 @@ interface MessageCursor {
 
 @Injectable()
 export class ChatService {
+  private readonly logger = new Logger(ChatService.name);
+  private readonly supportEmail: string;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly relationshipsService: RelationshipsService,
     private readonly notificationsService: NotificationsService,
-  ) {}
+    @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
+    configService: ConfigService<EnvConfig, true>,
+  ) {
+    this.supportEmail = configService.get('SUPPORT_EMAIL', { infer: true });
+  }
 
   async listMyThreads(userId: string) {
     const threads = await this.prisma.chatThread.findMany({
@@ -217,6 +228,143 @@ export class ChatService {
       marked: result.count,
       readAt: now.toISOString(),
     };
+  }
+
+  async reportMessage(
+    userId: string,
+    threadId: string,
+    messageId: string,
+    dto: ReportChatMessageDto,
+  ): Promise<{ created: boolean; body: { reported: true } }> {
+    const thread = await this.requireThreadParticipant(userId, threadId);
+
+    const reason = dto.reason.trim();
+    if (!reason) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        'Report reason cannot be empty.',
+      );
+    }
+
+    const message = await this.prisma.chatMessage.findFirst({
+      where: {
+        id: messageId,
+        threadId: thread.id,
+      },
+      select: {
+        id: true,
+        threadId: true,
+        senderId: true,
+        body: true,
+        createdAt: true,
+      },
+    });
+
+    if (!message) {
+      throw new AppException(
+        HttpStatus.NOT_FOUND,
+        ErrorCode.NOT_FOUND,
+        'Chat message not found.',
+      );
+    }
+
+    if (message.senderId === userId) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        'Cannot report your own message.',
+      );
+    }
+
+    const existing = await this.prisma.chatMessageReport.findUnique({
+      where: {
+        messageId_reporterId: {
+          messageId: message.id,
+          reporterId: userId,
+        },
+      },
+      select: { id: true },
+    });
+
+    if (existing) {
+      return { created: false, body: { reported: true } };
+    }
+
+    let reportId: string;
+    try {
+      const created = await this.prisma.chatMessageReport.create({
+        data: {
+          threadId: thread.id,
+          messageId: message.id,
+          reporterId: userId,
+          reason,
+        },
+        select: { id: true },
+      });
+      reportId = created.id;
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        return { created: false, body: { reported: true } };
+      }
+      throw error;
+    }
+
+    const subject = `[Denúncia Movy] Mensagem ${message.id.slice(0, 8)} no chat`;
+    const text = [
+      `Nova denúncia de mensagem no Movy`,
+      ``,
+      `Report ID: ${reportId}`,
+      `Thread ID: ${thread.id}`,
+      `Message ID: ${message.id}`,
+      `Autor da mensagem: ${message.senderId}`,
+      `Denunciante: ${userId}`,
+      `Data da mensagem: ${message.createdAt.toISOString()}`,
+      `Motivo: ${reason}`,
+      ``,
+      `Texto da mensagem:`,
+      message.body,
+    ].join('\n');
+
+    const escapeHtml = (v: string) =>
+      v
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+
+    const html = `
+      <p><strong>Nova denúncia de mensagem no Movy</strong></p>
+      <ul>
+        <li><strong>Report ID:</strong> <code>${escapeHtml(reportId)}</code></li>
+        <li><strong>Thread ID:</strong> <code>${escapeHtml(thread.id)}</code></li>
+        <li><strong>Message ID:</strong> <code>${escapeHtml(message.id)}</code></li>
+        <li><strong>Autor da mensagem:</strong> <code>${escapeHtml(message.senderId)}</code></li>
+        <li><strong>Denunciante:</strong> <code>${escapeHtml(userId)}</code></li>
+        <li><strong>Motivo:</strong> ${escapeHtml(reason)}</li>
+      </ul>
+      <p><strong>Texto da mensagem:</strong></p>
+      <blockquote>${escapeHtml(message.body)}</blockquote>
+    `.trim();
+
+    try {
+      await this.emailProvider.send({
+        to: this.supportEmail,
+        subject,
+        text,
+        html,
+      });
+    } catch (error) {
+      this.logger.error({
+        event: 'chat.report.email_failed',
+        reportId,
+        messageId: message.id,
+        error: error instanceof Error ? error.message : 'unknown',
+      });
+    }
+
+    return { created: true, body: { reported: true } };
   }
 
   private async openOrGetThread(trainerId: string, studentId: string) {

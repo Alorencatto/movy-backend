@@ -3,7 +3,7 @@
 openapi: 3.0.3
 info:
   title: Movy API
-  description: "OpenAPI Spec da Movy API v1 para agentes e clientes.\n\nBase path: `/v1`.\nDev (`AUTH_DISABLED=true`): não exige Bearer; use header `X-Dev-User-Id` para impersonar usuário.\nProd: `Authorization: Bearer <accessToken>`.\n\nTreinos de corrida: `Workout.modality=RUNNING` + `runType` + `segments` (prescrição).\nExecução de corrida / Strava ainda não existe.\n\nFoto de perfil: `PUT/DELETE /me/avatar`; `GET /me` e listagens de alunos/personais incluem `avatar`.\n\nSchemas de request vêm do Nest (DTOs). Schemas `*View` / `RoutineDetail` / `OfflinePackage`\nforam adicionados para respostas e uso por agentes.\n\nFontes: docs/agent/movy-api-especialista.md, docs/contrato-frontend-v1.md"
+  description: "OpenAPI Spec da Movy API v1 para agentes e clientes.\n\nBase path: `/v1`.\nDev (`AUTH_DISABLED=true`): não exige Bearer; use header `X-Dev-User-Id` para impersonar usuário.\nProd: `Authorization: Bearer <accessToken>`.\n\nTreinos de corrida: `Workout.modality=RUNNING` + `runType` + `segments` (prescrição),\n`POST/GET /me/run-sessions`, `GET /students/{id}/run-sessions/{sessionId}` e integração Strava.\n\nFoto de perfil: `PUT/DELETE /me/avatar`; `GET /me` e listagens de alunos/personais incluem `avatar`.\n\nSchemas de request vêm do Nest (DTOs). Schemas `*View` / `RoutineDetail` / `OfflinePackage`\nforam adicionados para respostas e uso por agentes.\n\nFontes: docs/agent/movy-api-especialista.md, docs/contrato-frontend-v1.md"
   version: 1.0.0
 servers:
   - url: "https://movy-api.vercel.app"
@@ -139,6 +139,10 @@ paths:
       responses:
         200:
           description: Session rotated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefreshTokensResponse"
         401:
           description: "Invalid, expired, or reused refresh token"
       summary: Rotate refresh session and issue fresh access token
@@ -157,9 +161,57 @@ paths:
       responses:
         200:
           description: Logged out successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LogoutResponseDto"
       security:
         - bearer: []
       summary: Revoke current or all refresh sessions for authenticated user
+      tags:
+        - Auth
+  /v1/auth/password/forgot:
+    post:
+      operationId: AuthController_forgotPassword
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ForgotPasswordDto"
+      responses:
+        202:
+          description: Reset request accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ForgotPasswordResponseDto"
+        429:
+          description: Too many requests (5/hour per email or IP)
+      summary: "Request a single-use password reset link (always returns 202 to prevent enumeration)"
+      tags:
+        - Auth
+  /v1/auth/password/reset:
+    post:
+      operationId: AuthController_resetPassword
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetPasswordDto"
+      responses:
+        200:
+          description: Password updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResetPasswordResponseDto"
+        400:
+          description: RESET_TOKEN_INVALID or validation error
+      summary: "Reset password with a single-use token and revoke all active refresh sessions"
       tags:
         - Auth
   /v1/me:
@@ -294,6 +346,10 @@ paths:
       responses:
         201:
           description: Media uploaded and metadata saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaItemResponseDto"
         400:
           description: Invalid file type or metadata
         413:
@@ -315,7 +371,11 @@ paths:
               $ref: "#/components/schemas/CreateBlobUploadSessionDto"
       responses:
         201:
-          description: Upload session created
+          description: "Upload session created for @vercel/blob/client upload()"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlobUploadSessionResponseDto"
       security:
         - bearer: []
       summary: "Create a Vercel Blob client-upload session for large media (bypass Function 4.5MB body limit)"
@@ -1573,6 +1633,10 @@ paths:
       responses:
         200:
           description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StravaStatusResponseDto"
       security:
         - bearer: []
       summary: Strava connection status
@@ -1590,6 +1654,10 @@ paths:
       responses:
         200:
           description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StravaDisconnectResponseDto"
       security:
         - bearer: []
       summary: Disconnect Strava and purge imported data
@@ -1602,6 +1670,10 @@ paths:
       responses:
         201:
           description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StravaConnectResponseDto"
       security:
         - bearer: []
       summary: Start Strava OAuth; returns authorizationUrl
@@ -1614,6 +1686,10 @@ paths:
       responses:
         202:
           description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StravaSyncResponseDto"
       security:
         - bearer: []
       summary: "Enqueue manual re-sync (max 1/hour)"
@@ -1665,8 +1741,13 @@ paths:
       responses:
         200:
           description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalActivitiesListResponseDto"
       security:
         - bearer: []
+      summary: List imported external activities
       tags:
         - Strava
   /v1/me/external-activities/{id}:
@@ -1681,8 +1762,13 @@ paths:
       responses:
         200:
           description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalActivityResponseDto"
       security:
         - bearer: []
+      summary: Get a single imported external activity
       tags:
         - Strava
   /v1/me/external-activities/{id}/streams:
@@ -1696,9 +1782,15 @@ paths:
             type: string
       responses:
         200:
-          description: ''
+          description: Downsampled Strava stream dictionary keyed by stream type
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
       security:
         - bearer: []
+      summary: Proxy and downsample Strava activity streams (max 500 points)
       tags:
         - Strava
   /v1/me/external-activities/{id}/match:
@@ -1719,8 +1811,13 @@ paths:
       responses:
         201:
           description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalActivityResponseDto"
       security:
         - bearer: []
+      summary: Match an external activity to a running workout session
       tags:
         - Strava
     delete:
@@ -1734,8 +1831,13 @@ paths:
       responses:
         200:
           description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalActivityResponseDto"
       security:
         - bearer: []
+      summary: Unmatch an external activity from its session
       tags:
         - Strava
   /v1/me/external-activities/{id}/ignore:
@@ -1750,8 +1852,13 @@ paths:
       responses:
         201:
           description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalActivityResponseDto"
       security:
         - bearer: []
+      summary: Ignore an external activity
       tags:
         - Strava
   /v1/me/external-activities/{id}/register-free:
@@ -1766,8 +1873,13 @@ paths:
       responses:
         201:
           description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalActivityResponseDto"
       security:
         - bearer: []
+      summary: Register an external activity as a free run session
       tags:
         - Strava
   /v1/routines/{id}/share-links:
@@ -1827,6 +1939,10 @@ paths:
       responses:
         200:
           description: Minimal routine projection without personal data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicRoutineResponseDto"
         404:
           description: "Invalid, expired, or revoked share link"
       summary: Read minimal public projection of a shared routine
@@ -1946,6 +2062,50 @@ paths:
       security:
         - bearer: []
       summary: Mark unread messages from the other participant as read
+      tags:
+        - Chat
+  /v1/chat/threads/{threadId}/messages/{messageId}/report:
+    post:
+      operationId: ChatController_reportMessage
+      parameters:
+        - name: threadId
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: messageId
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReportChatMessageDto"
+      responses:
+        200:
+          description: Already reported by this user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReportChatMessageResponseDto"
+        201:
+          description: Report recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReportChatMessageResponseDto"
+        400:
+          description: Invalid reason or reporting own message
+        404:
+          description: Thread or message not found
+        429:
+          description: Too many reports (20/hour)
+      security:
+        - bearer: []
+      summary: "Report a message from the other participant in a chat thread (Apple Guideline 1.2, idempotent)"
       tags:
         - Chat
   /v1/me/health-metrics/batch:
@@ -2195,6 +2355,65 @@ components:
         - name
         - email
         - password
+    AuthUserResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Ana Silva
+        email:
+          type: string
+          example: "ana@opengym.local"
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - DISABLED
+          example: ACTIVE
+        roles:
+          type: array
+          example:
+            - TRAINEE
+          items:
+            type: string
+            enum:
+              - PERSONAL
+              - TRAINEE
+        createdAt:
+          type: string
+          format: "date-time"
+      required:
+        - id
+        - name
+        - email
+        - status
+        - roles
+        - createdAt
+    AuthSessionResponseDto:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        tokenType:
+          type: string
+          example: Bearer
+        expiresIn:
+          type: number
+          description: Access token lifetime in seconds
+          example: 900
+        user:
+          $ref: "#/components/schemas/AuthUserResponseDto"
+      required:
+        - accessToken
+        - refreshToken
+        - tokenType
+        - expiresIn
+        - user
     LoginDto:
       type: object
       properties:
@@ -2215,12 +2434,77 @@ components:
           description: Opaque refresh token issued by login/register/refresh
       required:
         - refreshToken
+    RefreshSessionResponseDto:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        tokenType:
+          type: string
+          example: Bearer
+        expiresIn:
+          type: number
+          description: Access token lifetime in seconds
+          example: 900
+      required:
+        - accessToken
+        - refreshToken
+        - tokenType
+        - expiresIn
     LogoutDto:
       type: object
       properties:
         refreshToken:
           type: string
           description: Specific refresh token to revoke; omit to revoke all active sessions
+    LogoutResponseDto:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+      required:
+        - success
+    ForgotPasswordDto:
+      type: object
+      properties:
+        email:
+          type: string
+          example: "ana@opengym.local"
+      required:
+        - email
+    ForgotPasswordResponseDto:
+      type: object
+      properties:
+        sent:
+          type: boolean
+          example: true
+      required:
+        - sent
+    ResetPasswordDto:
+      type: object
+      properties:
+        token:
+          type: string
+          description: "Single-use password reset token sent via email"
+        password:
+          type: string
+          example: "N3wStr0ngP@ss!"
+          minLength: 8
+          maxLength: 128
+      required:
+        - token
+        - password
+    ResetPasswordResponseDto:
+      type: object
+      properties:
+        reset:
+          type: boolean
+          example: true
+      required:
+        - reset
     DeleteAccountDto:
       type: object
       properties:
@@ -2230,6 +2514,37 @@ components:
           example: "aluno@example.com"
       required:
         - confirmEmail
+    MediaItemResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        mimeType:
+          type: string
+          example: image/jpeg
+        byteSize:
+          type: number
+          example: 245810
+        source:
+          type: string
+          example: user_upload
+        license:
+          type: string
+          example: proprietary
+        attribution:
+          type: object
+          nullable: true
+        createdAt:
+          type: string
+          format: "date-time"
+      required:
+        - id
+        - mimeType
+        - byteSize
+        - source
+        - license
+        - createdAt
     CreateBlobUploadSessionDto:
       type: object
       properties:
@@ -2255,6 +2570,45 @@ components:
           example: image/jpeg
       required:
         - contentType
+    BlobUploadSessionResponseDto:
+      type: object
+      properties:
+        mediaId:
+          type: string
+          format: uuid
+          description: Deterministic MediaAsset ID that will be created when the blob upload completes
+        pathname:
+          type: string
+          example: "8a1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e.mp4"
+        contentType:
+          type: string
+          enum:
+            - image/jpeg
+            - image/png
+            - image/webp
+            - video/mp4
+        maximumSizeInBytes:
+          type: number
+          example: 104857600
+        handleUploadUrl:
+          type: string
+          example: "/v1/media/blob-upload"
+        access:
+          type: string
+          enum:
+            - private
+          example: private
+        clientPayload:
+          type: string
+          description: "JSON string to pass directly as clientPayload to @vercel/blob upload()"
+      required:
+        - mediaId
+        - pathname
+        - contentType
+        - maximumSizeInBytes
+        - handleUploadUrl
+        - access
+        - clientPayload
     CreateInvitationDto:
       type: object
       properties:
@@ -2999,6 +3353,47 @@ components:
         - distanceMeters
         - movingSeconds
         - elapsedSeconds
+    StravaStatusResponseDto:
+      type: object
+      properties:
+        connected:
+          type: boolean
+        athleteId:
+          type: object
+          nullable: true
+        scope:
+          type: object
+          nullable: true
+        connectedAt:
+          type: object
+          format: "date-time"
+          nullable: true
+        lastSyncAt:
+          type: object
+          format: "date-time"
+          nullable: true
+        status:
+          type: string
+          enum:
+            - CONNECTED
+            - DISCONNECTED
+            - EXPIRED
+            - REVOKED
+            - ERROR
+      required:
+        - connected
+        - status
+    StravaConnectResponseDto:
+      type: object
+      properties:
+        authorizationUrl:
+          type: string
+        expiresAt:
+          type: string
+          format: "date-time"
+      required:
+        - authorizationUrl
+        - expiresAt
     DisconnectStravaDto:
       type: object
       properties:
@@ -3007,6 +3402,121 @@ components:
           example: true
       required:
         - confirm
+    StravaDisconnectResponseDto:
+      type: object
+      properties:
+        disconnected:
+          type: boolean
+          example: true
+      required:
+        - disconnected
+    StravaSyncResponseDto:
+      type: object
+      properties:
+        enqueued:
+          type: boolean
+          example: true
+      required:
+        - enqueued
+    ExternalActivityResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        provider:
+          type: string
+          example: strava
+        providerActivityId:
+          type: string
+        sportType:
+          type: string
+          example: Run
+        name:
+          type: string
+        startedAt:
+          type: string
+          format: "date-time"
+        elapsedSeconds:
+          type: number
+        movingSeconds:
+          type: number
+        distanceMeters:
+          type: number
+        elevationGainM:
+          type: object
+          nullable: true
+        avgSpeedMps:
+          type: object
+          nullable: true
+        avgHeartRate:
+          type: object
+          nullable: true
+        maxHeartRate:
+          type: object
+          nullable: true
+        calories:
+          type: object
+          nullable: true
+        isManual:
+          type: boolean
+        splits:
+          type: array
+          items:
+            type: object
+        matchStatus:
+          type: string
+          enum:
+            - UNMATCHED
+            - SUGGESTED
+            - MATCHED
+            - IGNORED
+        matchConfidence:
+          type: object
+          nullable: true
+        matchedSessionId:
+          type: object
+          format: uuid
+          nullable: true
+        fetchedAt:
+          type: string
+          format: "date-time"
+        attribution:
+          type: string
+          example: Powered by Strava
+      required:
+        - id
+        - provider
+        - providerActivityId
+        - sportType
+        - name
+        - startedAt
+        - elapsedSeconds
+        - movingSeconds
+        - distanceMeters
+        - isManual
+        - splits
+        - matchStatus
+        - fetchedAt
+        - attribution
+    ExternalActivitiesListResponseDto:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExternalActivityResponseDto"
+        page:
+          type: number
+        perPage:
+          type: number
+        total:
+          type: number
+      required:
+        - items
+        - page
+        - perPage
+        - total
     MatchExternalActivityDto:
       type: object
       properties:
@@ -3023,6 +3533,154 @@ components:
           description: Optional link validity in hours (1 to 8760)
           minimum: 1
           maximum: 8760
+    PublicPlannedSetResponseDto:
+      type: object
+      properties:
+        position:
+          type: number
+        type:
+          type: string
+          enum:
+            - WORK
+            - WARMUP
+            - DROP
+        targetReps:
+          type: object
+          nullable: true
+        targetSeconds:
+          type: object
+          nullable: true
+        targetLoadKg:
+          type: object
+          nullable: true
+        restSeconds:
+          type: object
+          nullable: true
+      required:
+        - position
+        - type
+    PublicExerciseResponseDto:
+      type: object
+      properties:
+        name:
+          type: string
+        category:
+          type: string
+        exerciseType:
+          type: string
+          enum:
+            - REPS
+            - TIME
+            - BODYWEIGHT
+            - DISTANCE
+        position:
+          type: number
+        restSeconds:
+          type: object
+          nullable: true
+        notes:
+          type: object
+          nullable: true
+        plannedSets:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicPlannedSetResponseDto"
+      required:
+        - name
+        - category
+        - exerciseType
+        - position
+        - plannedSets
+    PublicWorkoutSegmentResponseDto:
+      type: object
+      properties:
+        position:
+          type: number
+        role:
+          type: string
+          enum:
+            - WARMUP
+            - WORK
+            - RECOVERY
+            - COOLDOWN
+            - REPEAT_GROUP
+        repeatCount:
+          type: object
+          nullable: true
+        targetDistanceMeters:
+          type: object
+          nullable: true
+        targetDurationSeconds:
+          type: object
+          nullable: true
+        targetPaceSecPerKmMin:
+          type: object
+          nullable: true
+        targetPaceSecPerKmMax:
+          type: object
+          nullable: true
+        notes:
+          type: object
+          nullable: true
+        children:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicWorkoutSegmentResponseDto"
+      required:
+        - position
+        - role
+        - children
+    PublicWorkoutResponseDto:
+      type: object
+      properties:
+        name:
+          type: string
+        position:
+          type: number
+        modality:
+          type: string
+          enum:
+            - STRENGTH
+            - RUNNING
+        runType:
+          type: string
+          enum:
+            - EASY
+            - TEMPO
+            - INTERVAL
+            - LONG
+            - RECOVERY
+            - CUSTOM
+          nullable: true
+        exercises:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicExerciseResponseDto"
+        segments:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicWorkoutSegmentResponseDto"
+      required:
+        - name
+        - position
+        - modality
+        - exercises
+        - segments
+    PublicRoutineResponseDto:
+      type: object
+      properties:
+        routineName:
+          type: string
+        revision:
+          type: number
+        workouts:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicWorkoutResponseDto"
+      required:
+        - routineName
+        - revision
+        - workouts
     SendChatMessageDto:
       type: object
       properties:
@@ -3032,6 +3690,24 @@ components:
           maxLength: 2000
       required:
         - body
+    ReportChatMessageDto:
+      type: object
+      properties:
+        reason:
+          type: string
+          example: Conteúdo impróprio ou ofensivo
+          minLength: 1
+          maxLength: 500
+      required:
+        - reason
+    ReportChatMessageResponseDto:
+      type: object
+      properties:
+        reported:
+          type: boolean
+          example: true
+      required:
+        - reported
     HealthMetricSampleDto:
       type: object
       properties:
@@ -3170,6 +3846,16 @@ components:
         - WORK
         - WARMUP
         - DROP
+    WorkoutWeekday:
+      type: string
+      enum:
+        - MONDAY
+        - TUESDAY
+        - WEDNESDAY
+        - THURSDAY
+        - FRIDAY
+        - SATURDAY
+        - SUNDAY
     ProfileAvatarView:
       type: object
       properties:
@@ -3237,19 +3923,49 @@ components:
           format: uuid
     AuthTokensResponse:
       type: object
+      required:
+        - accessToken
+        - refreshToken
+        - tokenType
+        - expiresIn
+        - user
       properties:
         accessToken:
           type: string
         refreshToken:
           type: string
-        accessTokenExpiresAt:
+        tokenType:
           type: string
-          format: "date-time"
-        refreshTokenExpiresAt:
-          type: string
-          format: "date-time"
+          enum:
+            - Bearer
+          example: Bearer
+        expiresIn:
+          type: integer
+          example: 900
+          description: Access token lifetime in seconds.
         user:
           $ref: "#/components/schemas/UserView"
+    RefreshTokensResponse:
+      type: object
+      required:
+        - accessToken
+        - refreshToken
+        - tokenType
+        - expiresIn
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        tokenType:
+          type: string
+          enum:
+            - Bearer
+          example: Bearer
+        expiresIn:
+          type: integer
+          example: 900
+          description: Access token lifetime in seconds.
     PlannedSetView:
       type: object
       properties:
@@ -3268,6 +3984,9 @@ components:
           nullable: true
         targetLoadKg:
           type: number
+          nullable: true
+        restSeconds:
+          type: integer
           nullable: true
     WorkoutSegmentView:
       type: object
@@ -3353,6 +4072,15 @@ components:
           allOf:
             - $ref: "#/components/schemas/RunWorkoutType"
           nullable: true
+        scheduledDate:
+          type: string
+          nullable: true
+          example: "2026-12-10"
+          description: "YYYY-MM-DD when fixed-date workout; null otherwise."
+        scheduledWeekday:
+          allOf:
+            - $ref: "#/components/schemas/WorkoutWeekday"
+          nullable: true
         exercises:
           type: array
           items:
@@ -3411,6 +4139,14 @@ components:
         runType:
           allOf:
             - $ref: "#/components/schemas/RunWorkoutType"
+          nullable: true
+        scheduledDate:
+          type: string
+          nullable: true
+          example: "2026-12-10"
+        scheduledWeekday:
+          allOf:
+            - $ref: "#/components/schemas/WorkoutWeekday"
           nullable: true
         routineId:
           type: string

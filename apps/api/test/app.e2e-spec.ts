@@ -7,6 +7,7 @@ import request from 'supertest';
 import { configureApp } from '../src/app.setup';
 import { sha256Hex } from '../src/common/crypto/crypto.util';
 import { PrismaService } from '../src/database/prisma.service';
+import { EMAIL_PROVIDER, type EmailProvider } from '../src/email/email.types';
 
 // Minimal valid 1x1 PNG buffer
 const VALID_PNG = Buffer.from([
@@ -2615,5 +2616,249 @@ describe('Movy Backend MVP (e2e)', () => {
       .expect(200);
     expect(stravaPersonalView.body.id).toBe(stravaSessionId);
     expect(stravaPersonalView.body.run).toBeNull();
+  });
+
+  it('Test 18: Stage 1 — Per-user rate limit (#19), Password reset (#14), Chat report (#9), Account deletion purge (#8)', async () => {
+    const emailProvider = app.get<EmailProvider>(EMAIL_PROVIDER);
+    const emailSpy = jest.spyOn(emailProvider, 'send');
+
+    const trainerA = await registerUser('Coach A', 's1-coacha', ['PERSONAL']);
+    const trainerB = await registerUser('Coach B', 's1-coachb', ['PERSONAL']);
+    const student = await registerUser('Stage1 Student', 's1-student', ['TRAINEE']);
+    const stranger = await registerUser('Stage1 Stranger', 's1-stranger', ['TRAINEE']);
+
+    // --- #19: Two authenticated users behind the same proxy IP do NOT share rate-limit buckets ---
+    const sharedIp = '76.76.21.21';
+    const hitA1 = await request(app.getHttpServer())
+      .get('/v1/me')
+      .set('Authorization', `Bearer ${trainerA.accessToken}`)
+      .set('X-Forwarded-For', sharedIp)
+      .expect(200);
+    const hitA2 = await request(app.getHttpServer())
+      .get('/v1/me')
+      .set('Authorization', `Bearer ${trainerA.accessToken}`)
+      .set('X-Forwarded-For', sharedIp)
+      .expect(200);
+    const hitB1 = await request(app.getHttpServer())
+      .get('/v1/me')
+      .set('Authorization', `Bearer ${trainerB.accessToken}`)
+      .set('X-Forwarded-For', sharedIp)
+      .expect(200);
+
+    const remA1 = Number(hitA1.headers['x-ratelimit-remaining']);
+    const remA2 = Number(hitA2.headers['x-ratelimit-remaining']);
+    const remB1 = Number(hitB1.headers['x-ratelimit-remaining']);
+    expect(remA2).toBe(remA1 - 1);
+    // trainerB starts with a fresh counter unaffected by trainerA's 2 calls from the same IP
+    expect(remB1).toBe(remA1);
+
+    // --- #14: Forgot & reset password ---
+    emailSpy.mockClear();
+    await request(app.getHttpServer())
+      .post('/v1/auth/password/forgot')
+      .set('X-Forwarded-For', '203.0.113.50')
+      .send({ email: 'nonexistent-user@opengym.test' })
+      .expect(202, { sent: true });
+    expect(emailSpy).not.toHaveBeenCalled();
+
+    await request(app.getHttpServer())
+      .post('/v1/auth/password/forgot')
+      .set('X-Forwarded-For', '203.0.113.51')
+      .send({ email: trainerB.email })
+      .expect(202, { sent: true });
+
+    expect(emailSpy).toHaveBeenCalledTimes(1);
+    const sentResetMail = emailSpy.mock.calls[0][0];
+    expect(sentResetMail.to).toBe(trainerB.email);
+    const tokenMatch = sentResetMail.text.match(/[?&]token=([^\s&]+)/);
+    expect(tokenMatch).not.toBeNull();
+    const resetToken = decodeURIComponent(tokenMatch![1]);
+
+    const newPassword = 'Upd4t3dP@ssword!';
+    await request(app.getHttpServer())
+      .post('/v1/auth/password/reset')
+      .send({ token: resetToken, password: newPassword })
+      .expect(200, { reset: true });
+
+    // Single-use: second attempt fails with 400 RESET_TOKEN_INVALID
+    const reuseAttempt = await request(app.getHttpServer())
+      .post('/v1/auth/password/reset')
+      .send({ token: resetToken, password: 'AnotherValidPassword1!' })
+      .expect(400);
+    expect(reuseAttempt.body.error.code).toBe('RESET_TOKEN_INVALID');
+
+    // Old refresh token was revoked upon password reset
+    await request(app.getHttpServer())
+      .post('/v1/auth/refresh')
+      .send({ refreshToken: trainerB.refreshToken })
+      .expect(401);
+
+    // Old password rejected, new password succeeds and returns expiresIn (#12)
+    await request(app.getHttpServer())
+      .post('/v1/auth/login')
+      .send({ email: trainerB.email, password: trainerB.password })
+      .expect(401);
+
+    const relogin = await request(app.getHttpServer())
+      .post('/v1/auth/login')
+      .send({ email: trainerB.email, password: newPassword })
+      .expect(200);
+    expect(typeof relogin.body.expiresIn).toBe('number');
+    expect(relogin.body.tokenType).toBe('Bearer');
+
+    // --- #9: Chat message reporting (Apple Guideline 1.2) ---
+    const inv = await request(app.getHttpServer())
+      .post('/v1/invitations')
+      .set('Authorization', `Bearer ${trainerA.accessToken}`)
+      .send({})
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/v1/invitations/accept')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ token: inv.body.token })
+      .expect(200);
+
+    const threadRes = await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/chat/thread`)
+      .set('Authorization', `Bearer ${trainerA.accessToken}`)
+      .expect(201);
+    const threadId = threadRes.body.id as string;
+
+    const trainerMsg = await request(app.getHttpServer())
+      .post(`/v1/chat/threads/${threadId}/messages`)
+      .set('Authorization', `Bearer ${trainerA.accessToken}`)
+      .send({ body: 'Mensagem do personal para teste de denúncia' })
+      .expect(201);
+
+    const studentMsg = await request(app.getHttpServer())
+      .post(`/v1/chat/threads/${threadId}/messages`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ body: 'Mensagem do aluno que será apagada no DELETE /me' })
+      .expect(201);
+
+    // Cannot report own message
+    await request(app.getHttpServer())
+      .post(`/v1/chat/threads/${threadId}/messages/${trainerMsg.body.id}/report`)
+      .set('Authorization', `Bearer ${trainerA.accessToken}`)
+      .send({ reason: 'Auto-denúncia inválida' })
+      .expect(400);
+
+    // Third party gets 404
+    await request(app.getHttpServer())
+      .post(`/v1/chat/threads/${threadId}/messages/${trainerMsg.body.id}/report`)
+      .set('Authorization', `Bearer ${stranger.accessToken}`)
+      .send({ reason: 'Intruso' })
+      .expect(404);
+
+    // Student reports trainer's message -> 201 + email to support
+    emailSpy.mockClear();
+    await request(app.getHttpServer())
+      .post(`/v1/chat/threads/${threadId}/messages/${trainerMsg.body.id}/report`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ reason: 'Conteúdo inadequado no chat' })
+      .expect(201, { reported: true });
+    expect(emailSpy).toHaveBeenCalledTimes(1);
+    expect(emailSpy.mock.calls[0][0].text).toContain('Conteúdo inadequado no chat');
+    expect(emailSpy.mock.calls[0][0].text).toContain(
+      'Mensagem do personal para teste de denúncia',
+    );
+
+    // Duplicate report by same user -> 200 idempotent, no duplicate DB row or email
+    emailSpy.mockClear();
+    await request(app.getHttpServer())
+      .post(`/v1/chat/threads/${threadId}/messages/${trainerMsg.body.id}/report`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ reason: 'Conteúdo inadequado no chat' })
+      .expect(200, { reported: true });
+    expect(emailSpy).not.toHaveBeenCalled();
+
+    const reportCount = await prisma.chatMessageReport.count({
+      where: { messageId: trainerMsg.body.id },
+    });
+    expect(reportCount).toBe(1);
+
+    // --- #8: Complete account deletion purge ---
+    const uploadedMedia = await request(app.getHttpServer())
+      .post('/v1/media')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .attach('file', VALID_PNG, 'avatar.png')
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .put('/v1/me/avatar')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ mediaId: uploadedMedia.body.id })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post('/v1/me/device-tokens')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ platform: 'IOS', token: `apns-token-${randomUUID()}` })
+      .expect(201);
+
+    const purgeRunId = randomUUID();
+    await request(app.getHttpServer())
+      .post('/v1/me/run-sessions')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({
+        id: purgeRunId,
+        source: 'APP',
+        workoutNameSnapshot: 'Corrida com GPS',
+        startedAt: '2026-12-10T09:00:00.000Z',
+        finishedAt: '2026-12-10T09:30:00.000Z',
+        feedback: 'Perto da minha casa',
+        distanceMeters: 5000,
+        movingSeconds: 1800,
+        elapsedSeconds: 1820,
+        route: { polyline: '_p~iF~ps|U_ulLnnqC', trimmedMeters: 200 },
+      })
+      .expect(201);
+
+    const originalStudentEmail = student.email;
+    await request(app.getHttpServer())
+      .delete('/v1/me')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ confirmEmail: originalStudentEmail })
+      .expect(200, { deleted: true });
+
+    // Sent chat message deleted
+    const remainingStudentMsg = await prisma.chatMessage.findUnique({
+      where: { id: studentMsg.body.id },
+    });
+    expect(remainingStudentMsg).toBeNull();
+
+    // Uploaded media marked DELETED
+    const purgedMedia = await prisma.mediaAsset.findUnique({
+      where: { id: uploadedMedia.body.id },
+    });
+    expect(purgedMedia?.status).toBe('DELETED');
+
+    // Device push tokens deleted
+    const remainingTokens = await prisma.devicePushToken.count({
+      where: { userId: student.id },
+    });
+    expect(remainingTokens).toBe(0);
+
+    // GPS route and free-text feedback cleared from anonymized run session
+    const purgedRun = await prisma.workoutSession.findUnique({
+      where: { id: purgeRunId },
+      include: { runData: true },
+    });
+    expect(purgedRun?.feedback).toBeNull();
+    expect(purgedRun?.runData?.routePolyline).toBeNull();
+    expect(purgedRun?.runData?.routeTrimmedMeters).toBeNull();
+
+    // Same email can immediately register a fresh account
+    await request(app.getHttpServer())
+      .post('/v1/auth/register')
+      .send({
+        name: 'Recreated Student',
+        email: originalStudentEmail,
+        password: 'Str0ngP@ssw0rd!',
+        roles: ['TRAINEE'],
+      })
+      .expect(201);
+
+    emailSpy.mockRestore();
   });
 });

@@ -73,3 +73,90 @@ export class LogoutDto {
   @MaxLength(256)
   refreshToken?: string;
 }
+
+export class ForgotPasswordDto {
+  @ApiProperty({ example: 'ana@opengym.local' })
+  @IsEmail()
+  @MaxLength(255)
+  email!: string;
+}
+
+export class ResetPasswordDto {
+  @ApiProperty({ description: 'Single-use password reset token sent via email' })
+  @IsString()
+  @MinLength(16)
+  @MaxLength(256)
+  token!: string;
+
+  @ApiProperty({ example: 'N3wStr0ngP@ss!', minLength: 8, maxLength: 128 })
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  password!: string;
+}
+
+export class AuthUserResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ example: 'Ana Silva' })
+  name!: string;
+
+  @ApiProperty({ example: 'ana@opengym.local' })
+  email!: string;
+
+  @ApiProperty({ enum: ['ACTIVE', 'DISABLED'], example: 'ACTIVE' })
+  status!: string;
+
+  @ApiProperty({ enum: UserRole, isArray: true, example: ['TRAINEE'] })
+  roles!: UserRole[];
+
+  @ApiProperty({ format: 'date-time' })
+  createdAt!: string;
+}
+
+export class AuthSessionResponseDto {
+  @ApiProperty()
+  accessToken!: string;
+
+  @ApiProperty()
+  refreshToken!: string;
+
+  @ApiProperty({ example: 'Bearer' })
+  tokenType!: string;
+
+  @ApiProperty({ description: 'Access token lifetime in seconds', example: 900 })
+  expiresIn!: number;
+
+  @ApiProperty({ type: AuthUserResponseDto })
+  user!: AuthUserResponseDto;
+}
+
+export class RefreshSessionResponseDto {
+  @ApiProperty()
+  accessToken!: string;
+
+  @ApiProperty()
+  refreshToken!: string;
+
+  @ApiProperty({ example: 'Bearer' })
+  tokenType!: string;
+
+  @ApiProperty({ description: 'Access token lifetime in seconds', example: 900 })
+  expiresIn!: number;
+}
+
+export class LogoutResponseDto {
+  @ApiProperty({ example: true })
+  success!: boolean;
+}
+
+export class ForgotPasswordResponseDto {
+  @ApiProperty({ example: true })
+  sent!: boolean;
+}
+
+export class ResetPasswordResponseDto {
+  @ApiProperty({ example: true })
+  reset!: boolean;
+}

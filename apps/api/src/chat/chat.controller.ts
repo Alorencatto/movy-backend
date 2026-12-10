@@ -8,14 +8,20 @@ import {
   ParseUUIDPipe,
   Post,
   Query,
+  Res,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { UserRole } from '@open-gym/domain';
+import type { Response } from 'express';
 import { type AuthUser, CurrentUser, Roles } from '../common/auth/decorators';
 import { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
 import { ChatService } from './chat.service';
-import { SendChatMessageDto } from './dto/chat.dto';
+import {
+  ReportChatMessageDto,
+  ReportChatMessageResponseDto,
+  SendChatMessageDto,
+} from './dto/chat.dto';
 
 @ApiTags('Chat')
 @ApiBearerAuth()
@@ -84,5 +90,36 @@ export class ChatController {
     @Param('id', new ParseUUIDPipe()) threadId: string,
   ) {
     return this.chatService.markThreadRead(user.id, threadId);
+  }
+
+  @Post('chat/threads/:threadId/messages/:messageId/report')
+  @Throttle({ default: { limit: 20, ttl: 3_600_000 } })
+  @ApiOperation({
+    summary:
+      'Report a message from the other participant in a chat thread (Apple Guideline 1.2, idempotent)',
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'Report recorded',
+    type: ReportChatMessageResponseDto,
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Already reported by this user',
+    type: ReportChatMessageResponseDto,
+  })
+  @ApiResponse({ status: 400, description: 'Invalid reason or reporting own message' })
+  @ApiResponse({ status: 404, description: 'Thread or message not found' })
+  @ApiResponse({ status: 429, description: 'Too many reports (20/hour)' })
+  async reportMessage(
+    @CurrentUser() user: AuthUser,
+    @Param('threadId', new ParseUUIDPipe()) threadId: string,
+    @Param('messageId', new ParseUUIDPipe()) messageId: string,
+    @Body() dto: ReportChatMessageDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.chatService.reportMessage(user.id, threadId, messageId, dto);
+    res.status(result.created ? HttpStatus.CREATED : HttpStatus.OK);
+    return result.body;
   }
 }

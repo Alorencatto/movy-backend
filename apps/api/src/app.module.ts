@@ -1,7 +1,7 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { AuthModule } from './auth/auth.module';
 import { CalendarModule } from './calendar/calendar.module';
 import { ChatModule } from './chat/chat.module';
@@ -9,6 +9,7 @@ import { JwtAuthGuard } from './common/auth/jwt-auth.guard';
 import { RolesGuard } from './common/auth/roles.guard';
 import { GlobalExceptionFilter } from './common/filters/http-exception.filter';
 import { RequestLoggingMiddleware } from './common/middleware/request-id.middleware';
+import { AppThrottlerGuard, type RateLimitRequestLike } from './common/throttler/app-throttler.guard';
 import { type EnvConfig, validateEnv } from './config/env.schema';
 import { DatabaseModule } from './database/database.module';
 import { EmailModule } from './email/email.module';
@@ -35,12 +36,20 @@ import { WorkoutSessionsModule } from './workout-sessions/workout-sessions.modul
     }),
     ThrottlerModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (configService: ConfigService<EnvConfig, true>) => [
-        {
-          ttl: configService.get('THROTTLE_TTL_SECONDS', { infer: true }) * 1000,
-          limit: configService.get('THROTTLE_LIMIT', { infer: true }),
-        },
-      ],
+      useFactory: (configService: ConfigService<EnvConfig, true>) => {
+        const ipLimit = configService.get('THROTTLE_LIMIT', { infer: true });
+        const userLimit =
+          configService.get('USER_THROTTLE_LIMIT', { infer: true }) ?? Math.max(ipLimit, 300);
+        return [
+          {
+            ttl: configService.get('THROTTLE_TTL_SECONDS', { infer: true }) * 1000,
+            limit: (context) => {
+              const req = context.switchToHttp().getRequest<RateLimitRequestLike>();
+              return req.user?.id ? userLimit : ipLimit;
+            },
+          },
+        ];
+      },
     }),
     DatabaseModule,
     EmailModule,
@@ -65,11 +74,11 @@ import { WorkoutSessionsModule } from './workout-sessions/workout-sessions.modul
   providers: [
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: JwtAuthGuard,
     },
     {
       provide: APP_GUARD,
-      useClass: JwtAuthGuard,
+      useClass: AppThrottlerGuard,
     },
     {
       provide: APP_GUARD,

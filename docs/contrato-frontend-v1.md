@@ -210,15 +210,25 @@ Regras:
 
 ### 1.8 Limites de requisição (rate limit)
 
-| Rota | Limite padrão |
-|---|---|
-| Global | 120 req / 60 s por IP |
-| `POST /auth/register`, `/auth/login`, `/auth/refresh` | 60 req / 60 s |
-| `POST /invitations` | 30 req / 60 s |
-| `POST /invitations/accept` | 20 req / 60 s |
-| `POST /invitations/{id}/resend` | 10 req / 60 s |
-| `DELETE /me` | 10 req / 60 s |
-| `GET /public/routines/:token` | 60 req / 60 s |
+A chave do limite depende de a rota exigir ou não autenticação Bearer:
+
+- **Rotas com Bearer (autenticadas):** contadas **por usuário autenticado (`user.id`)** — dois personais atrás do mesmo IP (ex.: proxy Next.js na Vercel) **não** dividem o mesmo limite.
+- **Rotas públicas e de autenticação (`@Public()`):** contadas **por IP do cliente** (`X-Forwarded-For` / `X-Real-Ip` / `req.ip`).
+
+| Rota | Chave | Limite padrão |
+|---|---|---|
+| Global autenticado (rotas com Bearer) | `user.id` | 300 req / 60 s (`USER_THROTTLE_LIMIT`) |
+| Global público (rotas sem Bearer) | IP | 120 req / 60 s (`THROTTLE_LIMIT`) |
+| `POST /auth/register`, `/auth/login`, `/auth/refresh` | IP | 60 req / 60 s |
+| `POST /auth/password/forgot` | IP **e** e-mail | 5 req / 60 min |
+| `POST /auth/password/reset` | IP | 10 req / 60 min |
+| `POST /invitations` | `user.id` | 30 req / 60 s |
+| `POST /invitations/accept` | `user.id` | 20 req / 60 s |
+| `POST /invitations/{id}/resend` | `user.id` | 10 req / 60 s |
+| `POST /chat/threads/{threadId}/messages/{messageId}/report` | `user.id` | 20 req / 60 min |
+| `DELETE /me` | `user.id` | 10 req / 60 s |
+| `GET /public/routines/:token` | IP | 60 req / 60 s |
+| `GET /public/media/:id` | IP | 120 req / 60 s |
 
 Ao exceder: `429 RATE_LIMIT_EXCEEDED`. O frontend deve fazer backoff e evitar retry agressivo.
 
@@ -732,6 +742,8 @@ interface PublicRoutine {
 | POST | `/auth/login` | público | — | Login |
 | POST | `/auth/refresh` | público | — | Rotaciona refresh token |
 | POST | `/auth/logout` | Bearer | qualquer | Revoga refresh token(s) |
+| POST | `/auth/password/forgot` | público | — | Solicita link de redefinição de senha (`202`) |
+| POST | `/auth/password/reset` | público | — | Redefine senha com token de uso único |
 | GET | `/me` | Bearer | qualquer | Perfil do usuário |
 | DELETE | `/me` | Bearer | qualquer | Soft-delete da conta |
 | GET | `/me/trainers` | Bearer | qualquer | Personais vinculados ao aluno |
@@ -756,7 +768,9 @@ interface PublicRoutine {
 | GET | `/exercises` | Bearer | qualquer | Busca exercícios |
 | POST | `/exercises` | Bearer | qualquer | Cria exercício privado |
 | PATCH | `/exercises/{id}` | Bearer | qualquer | Edita exercício próprio |
-| POST | `/media` | Bearer | qualquer | Upload de mídia |
+| POST | `/media` | Bearer | qualquer | Upload de mídia (multipart, até ~4,5 MB na Vercel) |
+| POST | `/media/upload-session` | Bearer | qualquer | Sessão de upload direto ao Vercel Blob |
+| POST | `/media/blob-upload` | público* | — | Token/webhook de upload `@vercel/blob/client` |
 | POST | `/media/{id}/signed-url` | Bearer | qualquer | Cria URL assinada de curta duração |
 | GET | `/media/{id}` | Bearer | qualquer | Download/stream de mídia |
 | GET | `/public/media/{id}` | público | — | Stream via `exp` + `sig` assinados |
@@ -790,6 +804,7 @@ interface PublicRoutine {
 | GET | `/chat/threads/{id}/messages` | Bearer | participante | Mensagens |
 | POST | `/chat/threads/{id}/messages` | Bearer | participante | Envia mensagem |
 | POST | `/chat/threads/{id}/read` | Bearer | participante | Marca mensagens do outro como lidas |
+| POST | `/chat/threads/{threadId}/messages/{messageId}/report` | Bearer | participante | Denuncia mensagem do outro participante (Apple 1.2) |
 | POST | `/me/health-metrics/batch` | Bearer | qualquer | Ingestão de métricas |
 | GET | `/me/health-metrics` | Bearer | qualquer | Métricas por janela (`from`/`to`) |
 | GET | `/students/{id}/health-metrics` | Bearer | PERSONAL | Métricas do aluno por janela |
@@ -878,10 +893,34 @@ Erros: `401 UNAUTHORIZED`, `401 TOKEN_EXPIRED`, `401 REFRESH_TOKEN_REUSED`.
 Body opcional. Se `refreshToken` for omitido, revoga **todas** as sessões ativas do usuário.
 
 **Resposta 200:**
-
 ```json
 { "success": true }
 ```
+
+#### `POST /auth/password/forgot` — público
+
+Solicita link de uso único (validade padrão de 1 h) para redefinição de senha.
+
+```json
+{ "email": "ana@opengym.local" }
+```
+
+**Resposta 202:** `{ "sent": true }` (sempre responde `202`, exista o e-mail ou não, para não vazar quem possui conta).
+
+- Envia e-mail com link `${PASSWORD_RESET_URL_BASE}?token=<token>` (ex.: `https://painel.movy.app/redefinir-senha?token=...`).
+- Limite: **5 por hora por e-mail e por IP** (`429 RATE_LIMIT_EXCEEDED`).
+
+#### `POST /auth/password/reset` — público
+
+Troca a senha usando o token de uso único e revoga todas as sessões (`RefreshSession`) ativas do usuário.
+
+```json
+{ "token": "<token-do-email>", "password": "N3wStr0ngP@ss!" }
+```
+
+**Resposta 200:** `{ "reset": true }`.
+
+Erros: `400 RESET_TOKEN_INVALID` (token vencido, já utilizado ou inválido), `400 VALIDATION_ERROR` (senha fora de 8–128 caracteres), `429 RATE_LIMIT_EXCEEDED`.
 
 ---
 
@@ -918,13 +957,15 @@ Soft-delete da conta autenticada.
 
 `confirmEmail` deve coincidir com o e-mail da conta (case-insensitive).
 
-Efeitos:
+Efeitos (executados imediatamente na mesma transação + remoção de arquivos no storage):
 
-1. Revoga todos os refresh tokens.
-2. `status = DISABLED`.
-3. Anonimiza `name` / `email` (libera o unique do e-mail).
-4. Vínculos `ACTIVE` (como personal ou aluno) → `ENDED`.
-5. Convites pendentes do personal → revogados; share links criados → revogados.
+1. Revoga todas as `RefreshSession`s ativas, apaga tokens de redefinição de senha (`PasswordResetToken`), tokens de push (`DevicePushToken`) e notificações pendentes.
+2. `status = DISABLED` e senha inutilizada.
+3. Anonimiza `name` (`"Conta excluída"`) e `email` (`"deleted+<uuid>@deleted.invalid"` — libera imediatamente o mesmo e-mail para novo cadastro).
+4. Apaga todas as mídias enviadas pelo usuário (incluindo foto de perfil) do banco (`status = DELETED`, `avatarMediaId = null`) e remove os arquivos do storage (`local`/`s3`/`blob`).
+5. Apaga todas as mensagens de chat enviadas pelo usuário (`ChatMessage`).
+6. Apaga amostras de saúde (`HealthMetricSample`), limpa percursos de GPS (`routePolyline` / `routeTrimmedMeters`) de corridas, purga conexões/atividades/métricas do Strava e limpa textos livres (`feedback` e `notes`) dos registros numéricos de treino remanescentes.
+7. Vínculos `ACTIVE` (como personal ou aluno) → `ENDED`; convites pendentes e share links criados → revogados.
 
 **Resposta 200:**
 
@@ -932,7 +973,7 @@ Efeitos:
 { "deleted": true }
 ```
 
-Após a exclusão, o access token atual passa a falhar em rotas autenticadas (`401 UNAUTHORIZED`). Hard-delete / purge fica fora do MVP.
+Após a exclusão, o access token atual passa a falhar em rotas autenticadas (`401 UNAUTHORIZED`).
 
 Erros: `400 VALIDATION_ERROR` se o e-mail não bater.
 
@@ -1216,6 +1257,34 @@ Erros:
 
 Erros: `400 VALIDATION_ERROR` (arquivo vazio, tipo inválido, extensão inválida), `413 PAYLOAD_TOO_LARGE`.
 
+#### `POST /media/upload-session` e `POST /media/blob-upload` — Upload direto ao Vercel Blob (> 4,5 MB)
+
+Quando `STORAGE_DRIVER=blob` (produção Vercel), arquivos maiores que o limite de body de Serverless Functions (~4,5 MB) devem usar o fluxo de client upload do `@vercel/blob/client`:
+
+1. Chamar `POST /media/upload-session` (com Bearer):
+   ```json
+   {
+     "contentType": "video/mp4",
+     "source": "user_upload",
+     "license": "proprietary",
+     "attribution": null
+   }
+   ```
+   **Resposta 201 (`BlobUploadSessionResponse`):**
+   ```json
+   {
+     "mediaId": "8a1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+     "pathname": "8a1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e.mp4",
+     "contentType": "video/mp4",
+     "maximumSizeInBytes": 104857600,
+     "handleUploadUrl": "/v1/media/blob-upload",
+     "access": "private",
+     "clientPayload": "{\"mediaId\":\"...\",\"source\":\"user_upload\",...}"
+   }
+   ```
+2. No cliente, chamar `upload(session.pathname, file, { access: 'private', handleUploadUrl: `${API_BASE}${session.handleUploadUrl}`, headers: { Authorization: `Bearer ${accessToken}` }, clientPayload: session.clientPayload })` de `@vercel/blob/client`.
+3. Ao finalizar, o webhook `onUploadCompleted` persiste automaticamente o `MediaAsset` com `id === session.mediaId`.
+
 #### `POST /media/{id}/signed-url` — Bearer
 
 Cria URL de curta duração (padrão 300s, `MEDIA_SIGNED_URL_TTL_SECONDS`) para uso em `<img src>` / `<video src>` sem Bearer.
@@ -1255,8 +1324,7 @@ Stream binário via assinatura HMAC. Query:
 Assinatura inválida, expirada ou mídia inexistente → `404 NOT_FOUND`.
 `Cache-Control: private, max-age=60`.
 
-> **Atenção para o frontend:** como exige `Authorization`, não dá para usar a URL direto em `<img src>`. Use `fetch` com Bearer + `URL.createObjectURL(blob)` (e revogue a URL depois), ou solicite ao backend uma estratégia de URL assinada.  
-> Também **não há suporte a HTTP Range** hoje, então seek de vídeo pode não funcionar bem.
+> **Suporte a vídeo e tags `<img src>` / `<video src>`:** use `POST /media/{id}/signed-url` para obter a URL assinada pública (`/v1/public/media/{id}?exp=...&sig=...`). Tanto `GET /media/{id}` quanto `GET /public/media/{id}` **suportam HTTP `Range` (`206 Partial Content`, `Accept-Ranges: bytes`, `Content-Range`)**, permitindo seek de vídeo nativamente.
 
 ---
 
@@ -1662,11 +1730,14 @@ Edita metadados da sessão própria dentro da janela configurável (`SESSION_EDI
 {
   "startedAt": "2026-03-10T18:00:00.000Z",
   "finishedAt": "2026-03-10T18:55:00.000Z",
-  "feedback": "ajuste pós-treino"
+  "feedback": "ajuste pós-treino",
+  "avgHeartRate": 128,
+  "maxHeartRate": 171,
+  "calories": 312
 }
 ```
 
-Todos os campos são opcionais; ao menos um deve ser enviado. `finishedAt >= startedAt` e duração máx. `SESSION_MAX_DURATION_HOURS` (default 8h).
+Todos os campos são opcionais; ao menos um deve ser enviado. `finishedAt >= startedAt` e duração máx. `SESSION_MAX_DURATION_HOURS` (default 8h). `avgHeartRate`/`maxHeartRate` aceitam `30–250` (ou `null`); `calories` aceita `0–5000` (ou `null`).
 
 **Resposta 200:** `WorkoutSessionView` (com `editedAt` atualizado).
 
@@ -1736,6 +1807,27 @@ Idempotente para link já revogado. `404 NOT_FOUND` se não pertence à rotina/u
 
 ---
 
+### 4.12 Chat e denúncia de mensagem (Apple Guideline 1.2)
+
+#### `POST /chat/threads/{threadId}/messages/{messageId}/report` — Bearer
+
+Permite que um participante da conversa denuncie uma mensagem **do outro participante** dentro do app.
+
+```json
+{ "reason": "Conteúdo ofensivo ou inadequado" }
+```
+
+- `reason`: obrigatório, 1 a 500 caracteres (após `trim`).
+- Primeira denúncia do usuário sobre aquela mensagem: **`201 { "reported": true }`** (persiste no banco e avisa o suporte em `SUPPORT_EMAIL`).
+- Denúncia repetida da mesma mensagem pelo mesmo usuário: **`200 { "reported": true }`** (idempotente, sem duplicar).
+- Erros:
+  - `400 VALIDATION_ERROR`: `reason` inválido ou tentativa de denunciar mensagem própria.
+  - `404 NOT_FOUND`: thread ou mensagem inexistente, ou usuário não é participante da conversa.
+  - `429 RATE_LIMIT_EXCEEDED`: limite de 20 denúncias por hora por usuário.
+- **Bloqueio de abuso:** encerrar o vínculo (`DELETE /students/{id}/link`) bloqueia imediatamente o envio de novas mensagens na conversa para os dois lados (`403 LINK_REVOKED`).
+
+---
+
 ## 5. Fluxos recomendados
 
 ### 5.1 Aluno solo
@@ -1764,20 +1856,19 @@ Idempotente para link já revogado. `404 NOT_FOUND` se não pertence à rotina/u
 9. Personal acompanha via `GET /students/{id}/workout-sessions`.
 10. Qualquer lado encerra com `DELETE /students/{id}/link`.
 
-### 5.2.1 Montar treino de corrida
+### 5.2.1 Montar e executar treino de corrida
 
-1. Personal (ou aluno solo) cria/edita rotina com `modality: "RUNNING"`, `runType` e `segments`.
+1. Personal (ou aluno solo) cria/edita rotina com `modality: "RUNNING"`, `runType`, `scheduledDate`/`scheduledWeekday` (opcional) e `segments`.
 2. Intervalados: um nó `REPEAT_GROUP` com `repeatCount` e filhos `WORK`/`RECOVERY`.
-3. Ativar a rotina; o aluno vê o treino em `GET /me/workouts` (`segmentCount` > 0).
-4. `GET /me/workouts/{id}/offline-package` devolve a árvore de segmentos para exibição offline.
-5. **Ainda não há** `POST /me/workout-sessions` para registrar pace/distância de corrida nem sync Strava — só a prescrição.
+3. Ativar a rotina; o aluno vê o treino em `GET /me/workouts` (`segmentCount` > 0, `scheduledDate`, `scheduledWeekday`).
+4. `GET /me/workouts/{id}/offline-package` devolve a árvore de segmentos e a agenda (`scheduledDate`/`scheduledWeekday`) para exibição offline.
+5. A execução de corrida é enviada em `POST /me/run-sessions` (com parciais e `route` opcional) ou importada do Strava (`/me/integrations/strava*`, `/me/external-activities*`), e lida em `GET /me/run-sessions/{id}` e `GET /students/{id}/run-sessions/{sessionId}`.
 
 ### 5.3 Convite e vínculo — regras de UI
 
-- O token do convite é **single-use** e exibido uma única vez.
-- Não há preview do convite; o aluno precisa estar logado para aceitar.
-- Não há endpoint para o aluno listar seus personais nem obter o nome do personal.
-- Após encerrar o vínculo, o personal perde acesso; o aluno mantém sessões.
+- O token do convite é **single-use** e exibido na criação e no reenvio (`POST /invitations/{id}/resend`).
+- Após aceitar (`POST /invitations/accept`), a resposta já devolve `trainer` (`id`, `name`, `avatar`), e o aluno lista seus personais ativos em `GET /me/trainers`.
+- Encerrar o vínculo (`DELETE /students/{id}/link`) faz o personal perder acesso aos dados do aluno e **bloqueia imediatamente o envio de novas mensagens no chat** (`403 LINK_REVOKED`); o aluno mantém suas sessões.
 - Convites pendentes não são paginados.
 
 ### 5.4 Execução offline — regras de UI
@@ -1846,8 +1937,8 @@ Idempotente para link já revogado. `404 NOT_FOUND` se não pertence à rotina/u
 - **`exercises` é obrigatório dentro de workout.**
 - **`workouts` é opcional na criação e obrigatório no PUT.**
 - **Posições são únicas dentro do pai.**
-- **`baseRevision` é obrigatório no PUT.**
-- **Sessões são imutáveis**; não há edição/exclusão.
+- **`baseRevision` é obrigatório no PUT.** `scheduledDate` e `scheduledWeekday` voltam em `GET /routines/{id}`, `GET /me/workouts` e `GET /me/workouts/{id}/offline-package`; reenvie-os no `PUT /routines/{id}` para preservá-los.
+- **Metadados de sessão (`startedAt`, `finishedAt`, `feedback`, `avgHeartRate`, `maxHeartRate`, `calories`) podem ser editados via `PATCH /me/workout-sessions/{id}`** dentro de `SESSION_EDIT_WINDOW_DAYS` (default 7 dias); não há exclusão de sessão individual.
 - **Sessões não têm status `IN_PROGRESS`**; o progresso é local até o envio.
 - **O backend não valida coerência entre `exerciseType` e campos** (ex.: `TIME` com `targetReps`). A UX deve orientar.
 - **O backend não valida se o exercício pertence ao workout** no envio da sessão; ele valida visibilidade do exercício. A UX deve enviar apenas o que veio do pacote.
@@ -1881,17 +1972,17 @@ As lacunas abaixo **não impedem começar o frontend**, mas precisam de decisão
 3. **Preview de convite:** não há endpoint para mostrar “Personal X te convidou” antes de aceitar (após aceite há `trainer` + `GET /me/trainers`).
 4. **Listagem de share links:** não há `GET /routines/{id}/share-links`; o token só aparece na criação.
 5. **Arquivar/excluir rotina, exercício e mídia:** enums existem, endpoints não.
-6. **Sessão em andamento / editar / excluir sessão:** não existe; sessões são imutáveis no MVP.
-7. **Filtros de histórico:** não há filtro por data, treino ou período nas listagens de sessões e histórico.
-8. **Contagem total:** paginação não retorna `total`.
-9. **Range de mídia / vídeo seek:** URL assinada existe; HTTP Range ainda não.
+6. **Sessão em andamento / excluir sessão:** não existe status `IN_PROGRESS` nem exclusão individual; edição de metadados existe via `PATCH /me/workout-sessions/{id}` (janela de 7 dias).
+7. **Filtros de histórico:** não há filtro por data, treino ou período nas listagens de sessões e histórico (há janela `from`/`to` em `load-evolution` e `health-metrics`).
+8. **Contagem total:** paginação por cursor não retorna `total` (exceto `GET /me/external-activities`, que usa `page`/`perPage`/`total`).
+9. **Range de mídia / vídeo seek:** resolvido — `POST /media/{id}/signed-url`, `GET /media/{id}` e `GET /public/media/{id}` suportam HTTP `Range` (`206 Partial Content`).
 10. **Share link de rotina DRAFT:** decidir se deve ser bloqueado.
 11. **Ativar rotina vazia:** decidir se deve ser proibido.
 12. **Validação de coerência do exercício:** decidir se o backend deve validar `exerciseType` × campos.
 13. **`plannedSetId` de outro treino:** corrigir validação de escopo.
 14. **Erros por campo:** evoluir `details.issues` para incluir chave do campo.
 15. **Unidade de carga:** hoje só kg; decidir se haverá preferência lb.
-16. **RPE/RIR e execução de corrida (pace/distância realizados, Strava):** não existem no contrato atual. Prescrição de corrida (`modality: RUNNING` + `segments` com distância/tempo/pace) já está coberta; notas por série existem em `SessionSet.notes`.
+16. **RPE/RIR por sessão:** ainda não há campo numérico de RPE na sessão (previsto na issue #17); execução de corrida (`POST/GET /me/run-sessions`, `GET /students/{id}/run-sessions/{sessionId}`) e integração Strava já estão disponíveis. Notas por série existem em `SessionSet.notes`.
 17. **Cadastro como PERSONAL:** decidir se precisa de verificação/aprovação.
 
 ---

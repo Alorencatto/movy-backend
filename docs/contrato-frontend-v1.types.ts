@@ -74,6 +74,7 @@ export type ErrorCode =
   | 'INVALID_CREDENTIALS'
   | 'TOKEN_EXPIRED'
   | 'REFRESH_TOKEN_REUSED'
+  | 'RESET_TOKEN_INVALID'
   | 'FORBIDDEN'
   | 'NOT_FOUND'
   | 'EMAIL_ALREADY_IN_USE'
@@ -89,7 +90,13 @@ export type ErrorCode =
   | 'WORKOUT_UNAVAILABLE'
   | 'PAYLOAD_TOO_LARGE'
   | 'RATE_LIMIT_EXCEEDED'
-  | 'INTERNAL_ERROR';
+  | 'INTERNAL_ERROR'
+  | 'STRAVA_NOT_CONNECTED'
+  | 'STRAVA_REVOKED'
+  | 'STRAVA_RATE_LIMITED'
+  | 'STRAVA_ACTIVITY_NOT_FOUND'
+  | 'STRAVA_NOT_CONFIGURED'
+  | 'RUN_SESSION_ALREADY_HAS_ACTIVITY';
 
 export interface ApiErrorResponse {
   error: {
@@ -182,6 +189,24 @@ export interface LogoutRequest {
 
 export interface LogoutResponse {
   success: true;
+}
+
+export interface ForgotPasswordRequest {
+  email: string;
+}
+
+export interface ForgotPasswordResponse {
+  sent: true;
+}
+
+export interface ResetPasswordRequest {
+  token: string;
+  /** 8–128 caracteres. */
+  password: string;
+}
+
+export interface ResetPasswordResponse {
+  reset: true;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -411,6 +436,31 @@ export interface MediaUploadResponse {
   createdAt: ISODateString;
 }
 
+export interface CreateBlobUploadSessionRequest {
+  contentType: 'image/jpeg' | 'image/png' | 'image/webp' | 'video/mp4';
+  source?: string;
+  license?: string;
+  attribution?: string;
+}
+
+export interface BlobUploadSessionResponse {
+  /** ID determinístico do MediaAsset criado ao concluir o upload no Vercel Blob. */
+  mediaId: UUID;
+  pathname: string;
+  contentType: 'image/jpeg' | 'image/png' | 'image/webp' | 'video/mp4';
+  maximumSizeInBytes: number;
+  /** Passar em `upload(pathname, file, { handleUploadUrl, access: 'private', clientPayload })`. */
+  handleUploadUrl: '/v1/media/blob-upload';
+  access: 'private';
+  clientPayload: string;
+}
+
+export interface MediaSignedUrlResponse {
+  path: string;
+  url: string;
+  expiresAt: ISODateString;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Rotinas                                                                    */
 /* -------------------------------------------------------------------------- */
@@ -474,6 +524,9 @@ export interface RoutineWorkoutView {
   position: number;
   modality: WorkoutModality;
   runType: RunWorkoutType | null;
+  /** YYYY-MM-DD quando agendado em data fixa; mutuamente exclusivo com scheduledWeekday. */
+  scheduledDate: string | null;
+  scheduledWeekday: WorkoutWeekday | null;
   exercises: RoutineExerciseView[];
   segments: WorkoutSegmentView[];
 }
@@ -549,6 +602,10 @@ export interface WorkoutInput {
   modality?: WorkoutModality;
   /** Obrigatório quando modality = RUNNING. */
   runType?: RunWorkoutType | null;
+  /** YYYY-MM-DD. Mutuamente exclusivo com scheduledWeekday. */
+  scheduledDate?: string | null;
+  /** Dia da semana recorrente. Mutuamente exclusivo com scheduledDate. */
+  scheduledWeekday?: WorkoutWeekday | null;
   /** STRENGTH: lista de exercícios (pode ser []). RUNNING: deve ser []. */
   exercises?: WorkoutExerciseInput[];
   /** RUNNING: segmentos não vazios. STRENGTH: deve ser []. */
@@ -599,6 +656,8 @@ export interface AvailableWorkoutItem {
   position: number;
   modality: WorkoutModality;
   runType: RunWorkoutType | null;
+  scheduledDate: string | null;
+  scheduledWeekday: WorkoutWeekday | null;
   routineId: UUID;
   routineName: string;
   routineRevision: number;
@@ -654,6 +713,8 @@ export interface OfflinePackage {
     position: number;
     modality: WorkoutModality;
     runType: RunWorkoutType | null;
+    scheduledDate: string | null;
+    scheduledWeekday: WorkoutWeekday | null;
     exercises: OfflinePackageExercise[];
     segments: WorkoutSegmentView[];
   };
@@ -682,6 +743,12 @@ export interface PatchWorkoutSessionRequest {
   startedAt?: ISODateString;
   finishedAt?: ISODateString;
   feedback?: string | null;
+  /** Inteiro 30–250, ou null. */
+  avgHeartRate?: number | null;
+  /** Inteiro 30–250, ou null. */
+  maxHeartRate?: number | null;
+  /** Inteiro 0–5000, ou null. */
+  calories?: number | null;
 }
 
 export interface SubmitSessionExerciseRequest {
@@ -954,6 +1021,15 @@ export interface MarkChatThreadReadResponse {
   readAt: ISODateString;
 }
 
+export interface ReportChatMessageRequest {
+  /** 1–500 caracteres. */
+  reason: string;
+}
+
+export interface ReportChatMessageResponse {
+  reported: true;
+}
+
 export interface HealthMetricSampleRequest {
   id: UUID;
   type: HealthMetricType;
@@ -1218,5 +1294,79 @@ export interface RunSessionView {
   createdAt: ISODateString;
   /** null quando runDataRemovedAt está preenchido ou para personal em fonte STRAVA. */
   run: RunSessionDataView | null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Strava & Atividades externas                                               */
+/* -------------------------------------------------------------------------- */
+
+export type StravaConnectionStatus =
+  | 'CONNECTED'
+  | 'DISCONNECTED'
+  | 'EXPIRED'
+  | 'REVOKED'
+  | 'ERROR';
+
+export type ExternalActivityMatchStatus =
+  | 'UNMATCHED'
+  | 'SUGGESTED'
+  | 'MATCHED'
+  | 'IGNORED';
+
+export interface StravaStatusView {
+  connected: boolean;
+  athleteId: string | null;
+  scope: string | null;
+  connectedAt: ISODateString | null;
+  lastSyncAt: ISODateString | null;
+  status: StravaConnectionStatus;
+}
+
+export interface StravaConnectResponse {
+  authorizationUrl: string;
+  expiresAt: ISODateString;
+}
+
+export interface StravaDisconnectRequest {
+  confirm: true;
+}
+
+export interface StravaDisconnectResponse {
+  disconnected: true;
+}
+
+export interface StravaSyncResponse {
+  enqueued: true;
+}
+
+export interface ExternalActivityView {
+  id: UUID;
+  provider: 'strava' | string;
+  providerActivityId: string;
+  sportType: string;
+  name: string;
+  startedAt: ISODateString;
+  elapsedSeconds: number;
+  movingSeconds: number;
+  distanceMeters: number;
+  elevationGainM: number | null;
+  avgSpeedMps: number | null;
+  avgHeartRate: number | null;
+  maxHeartRate: number | null;
+  calories: number | null;
+  isManual: boolean;
+  splits: unknown[];
+  matchStatus: ExternalActivityMatchStatus;
+  matchConfidence: number | null;
+  matchedSessionId: UUID | null;
+  fetchedAt: ISODateString;
+  attribution: string;
+}
+
+export interface ExternalActivitiesListResponse {
+  items: ExternalActivityView[];
+  page: number;
+  perPage: number;
+  total: number;
 }
 

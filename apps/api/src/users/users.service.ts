@@ -185,10 +185,21 @@ export class UsersService {
     const now = new Date();
     const scrambledPasswordHash = `deleted:${sha256Hex(generateOpaqueToken(32))}`;
 
+    const ownedActiveMedia = await this.prisma.mediaAsset.findMany({
+      where: { ownerId: userId, status: 'ACTIVE' },
+      select: { id: true, storageKey: true },
+    });
+    const ownedMediaIds = ownedActiveMedia.map((m) => m.id);
+    const ownedStorageKeys = ownedActiveMedia.map((m) => m.storageKey);
+
     await this.prisma.$transaction(async (tx) => {
       await tx.refreshSession.updateMany({
         where: { userId, revokedAt: null },
         data: { revokedAt: now },
+      });
+
+      await tx.passwordResetToken.deleteMany({
+        where: { userId },
       });
 
       await tx.trainerStudentLink.updateMany({
@@ -219,15 +230,75 @@ export class UsersService {
         data: { revokedAt: now },
       });
 
-      await tx.devicePushToken.updateMany({
-        where: { userId, revokedAt: null },
-        data: { revokedAt: now },
+      await tx.devicePushToken.deleteMany({
+        where: { userId },
       });
 
+      await tx.outboxNotification.deleteMany({
+        where: { userId, status: 'PENDING' },
+      });
+
+      // Delete chat messages sent by the user (#8 privacy policy)
+      await tx.chatMessage.deleteMany({
+        where: { senderId: userId },
+      });
+
+      // Delete health metric samples (#8)
       await tx.healthMetricSample.deleteMany({
         where: { traineeId: userId },
       });
 
+      // Purge GPS routes from APP/MANUAL runs and purge STRAVA run metrics/connections (#8)
+      const stravaSessions = await tx.workoutSession.findMany({
+        where: {
+          traineeId: userId,
+          runData: { is: { source: 'STRAVA' } },
+        },
+        select: { id: true },
+      });
+      if (stravaSessions.length > 0) {
+        const stravaSessionIds = stravaSessions.map((s) => s.id);
+        await tx.sessionRun.deleteMany({
+          where: { sessionId: { in: stravaSessionIds } },
+        });
+        await tx.workoutSession.updateMany({
+          where: { id: { in: stravaSessionIds } },
+          data: { runDataRemovedAt: now },
+        });
+      }
+
+      await tx.sessionRun.updateMany({
+        where: { session: { traineeId: userId } },
+        data: {
+          routePolyline: null,
+          routeTrimmedMeters: null,
+        },
+      });
+
+      await tx.externalActivity.deleteMany({
+        where: { userId },
+      });
+      await tx.stravaConnection.deleteMany({
+        where: { userId },
+      });
+      await tx.oauthState.deleteMany({
+        where: { userId },
+      });
+      await tx.syncJob.deleteMany({
+        where: { userId },
+      });
+
+      // Clear free-text notes/feedback on remaining anonymized workout records
+      await tx.workoutSession.updateMany({
+        where: { traineeId: userId, feedback: { not: null } },
+        data: { feedback: null },
+      });
+      await tx.workoutCompletion.updateMany({
+        where: { traineeId: userId, notes: { not: null } },
+        data: { notes: null },
+      });
+
+      // Detach avatar before marking owned media deleted
       await tx.user.update({
         where: { id: userId },
         data: {
@@ -238,7 +309,21 @@ export class UsersService {
           avatarMediaId: null,
         },
       });
+
+      if (ownedMediaIds.length > 0) {
+        await tx.exerciseMedia.deleteMany({
+          where: { mediaAssetId: { in: ownedMediaIds } },
+        });
+        await tx.mediaAsset.updateMany({
+          where: { id: { in: ownedMediaIds } },
+          data: { status: 'DELETED' },
+        });
+      }
     });
+
+    if (ownedStorageKeys.length > 0) {
+      await this.mediaService.deleteStorageObjects(ownedStorageKeys);
+    }
 
     return { deleted: true };
   }
