@@ -22,7 +22,7 @@ import { STORAGE_PROVIDER } from './storage/storage-provider.interface';
         return {
           storage: memoryStorage(),
           limits: {
-            fileSize: Math.max(imageLimit, videoLimit),
+            fileSize: Math.max(imageLimit, videoLimit, 50 * 1024 * 1024),
             files: 1,
           },
         };

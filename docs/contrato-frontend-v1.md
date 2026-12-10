@@ -25,7 +25,7 @@
 - **Sessão offline:** UUIDs gerados no cliente; reenvie o **mesmo payload** para idempotência (201 na primeira, 200 no replay, 409 se mudar o conteúdo).
 - **Mídia:** preferir `POST /media/{id}/signed-url` e usar a URL em `<img>`/`<video>`; `GET /media/{id}` com Bearer continua disponível (fetch + blob).
 - **Papéis:** `PERSONAL` para área de personal; `TRAINEE` para aluno. Um usuário pode ter os dois.
-- **Lacunas já conhecidas:** sem listagem de share links, sem arquivar/excluir rotina/exercício/mídia, sem filtros de histórico. Veja a seção 7.
+- **Lacunas já conhecidas:** sem listagem de share links, sem excluir rotina e sem arquivar/excluir exercício/mídia, sem filtros de histórico. Veja a seção 7.
 - **Tipos prontos:** [`contrato-frontend-v1.types.ts`](./contrato-frontend-v1.types.ts).
 
 ---
@@ -256,7 +256,7 @@ type MuscleRole = 'PRIMARY' | 'SECONDARY';
 type RoutineStatus = 'DRAFT' | 'ACTIVE' | 'ARCHIVED';
 // DRAFT: criada, ainda não liberada para execução
 // ACTIVE: aparece em GET /me/workouts
-// ARCHIVED: previsto no banco, mas ainda não existe endpoint para arquivar
+// ARCHIVED: arquivada pelo autor ou substituída por outra rotina ativa
 
 type PlannedSetType = 'WORK' | 'WARMUP' | 'DROP';
 
@@ -267,7 +267,7 @@ type InPersonClassStatus = 'SCHEDULED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
 type WorkoutWeekday =
   | 'MONDAY' | 'TUESDAY' | 'WEDNESDAY' | 'THURSDAY' | 'FRIDAY' | 'SATURDAY' | 'SUNDAY';
 
-type LinkStatus = 'ACTIVE' | 'ENDED';
+type LinkStatus = 'ACTIVE' | 'INACTIVE' | 'ENDED';
 ```
 
 Enums que existem no banco mas **não aparecem nas respostas** hoje:
@@ -276,7 +276,7 @@ Enums que existem no banco mas **não aparecem nas respostas** hoje:
 type MediaStatus = 'ACTIVE' | 'DELETED';
 ```
 
-> `RoutineStatus.ARCHIVED`, `ExerciseStatus.ARCHIVED` e `MediaStatus.DELETED` existem no banco, mas **nenhum endpoint os produz**. Não construa fluxo de arquivamento/exclusão ainda.
+> Rotinas podem ser arquivadas e recuperadas com `archive` e `unarchive`. Exercícios e mídias não têm rotas individuais para arquivar ou excluir.
 
 ---
 
@@ -753,6 +753,11 @@ interface PublicRoutine {
 | POST | `/invitations/accept` | Bearer | qualquer | Aceita convite |
 | DELETE | `/invitations/{id}` | Bearer | PERSONAL | Revoga convite |
 | GET | `/students/{id}` | Bearer | PERSONAL | Resumo do aluno |
+| PATCH | `/students/{id}` | Bearer | PERSONAL | Atualiza dados no vínculo |
+| POST | `/students/{id}/deactivate` | Bearer | PERSONAL | Inativa o aluno |
+| POST | `/students/{id}/activate` | Bearer | PERSONAL | Reativa o aluno |
+| GET, PUT | `/me/anamnesis` | Bearer | TRAINEE | Lê ou salva anamnese própria |
+| GET, PUT | `/students/{id}/anamnesis` | Bearer | PERSONAL | Lê ou salva anamnese com vínculo ativo |
 | DELETE | `/students/{id}/link` | Bearer | qualquer | Encerra vínculo |
 | GET | `/me/calendar` | Bearer | PERSONAL, TRAINEE | Calendário agregado (aulas + treinos propostos, com `scope`) |
 | POST | `/me/in-person-classes` | Bearer | PERSONAL | Agenda aula presencial |
@@ -783,7 +788,10 @@ interface PublicRoutine {
 | GET | `/routines/{id}` | Bearer | qualquer | Detalhe da rotina |
 | PUT | `/routines/{id}` | Bearer | autor | Upsert do plano (preserva IDs) |
 | POST | `/routines/{id}/copy` | Bearer | autor | Duplica / copia / salva como TEMPLATE |
+| GET | `/routines` | Bearer | qualquer | Lista rotinas com filtro de status |
 | POST | `/routines/{id}/activate` | Bearer | autor | Ativa rotina ASSIGNED |
+| POST | `/routines/{id}/archive` | Bearer | autor | Arquiva rotina |
+| POST | `/routines/{id}/unarchive` | Bearer | autor | Recupera rotina como rascunho |
 | GET | `/me/workouts` | Bearer | qualquer | Treinos disponíveis para executar |
 | GET | `/me/workouts/{id}/offline-package` | Bearer | qualquer | Pacote offline |
 | POST | `/me/workout-sessions` | Bearer | qualquer | Envia sessão concluída |
@@ -796,6 +804,7 @@ interface PublicRoutine {
 | GET | `/students/{studentId}/exercises/{id}/load-evolution` | Bearer | PERSONAL | Evolução do aluno |
 | GET | `/me/media` | Bearer | qualquer | Lista mídias próprias |
 | DELETE | `/media/{id}` | Bearer | dono | Soft-delete de mídia |
+| GET, PATCH | `/me/notification-preferences` | Bearer | qualquer | Consulta ou atualiza preferências de push |
 | POST | `/me/device-tokens` | Bearer | qualquer | Registra token push |
 | DELETE | `/me/device-tokens/{id}` | Bearer | dono | Revoga token push |
 | GET | `/me/chat/threads` | Bearer | qualquer | Lista threads (com `unreadCount`) |
@@ -803,6 +812,7 @@ interface PublicRoutine {
 | POST | `/me/trainers/{id}/chat/thread` | Bearer | TRAINEE | Aluno abre thread com personal |
 | GET | `/chat/threads/{id}/messages` | Bearer | participante | Mensagens |
 | POST | `/chat/threads/{id}/messages` | Bearer | participante | Envia mensagem |
+| DELETE | `/chat/threads/{threadId}/messages/{messageId}` | Bearer | remetente | Apaga mensagem em até 24 h |
 | POST | `/chat/threads/{id}/read` | Bearer | participante | Marca mensagens do outro como lidas |
 | POST | `/chat/threads/{threadId}/messages/{messageId}/report` | Bearer | participante | Denuncia mensagem do outro participante (Apple 1.2) |
 | POST | `/me/health-metrics/batch` | Bearer | qualquer | Ingestão de métricas |
@@ -964,7 +974,7 @@ Efeitos (executados imediatamente na mesma transação + remoção de arquivos n
 3. Anonimiza `name` (`"Conta excluída"`) e `email` (`"deleted+<uuid>@deleted.invalid"` — libera imediatamente o mesmo e-mail para novo cadastro).
 4. Apaga todas as mídias enviadas pelo usuário (incluindo foto de perfil) do banco (`status = DELETED`, `avatarMediaId = null`) e remove os arquivos do storage (`local`/`s3`/`blob`).
 5. Apaga todas as mensagens de chat enviadas pelo usuário (`ChatMessage`).
-6. Apaga amostras de saúde (`HealthMetricSample`), limpa percursos de GPS (`routePolyline` / `routeTrimmedMeters`) de corridas, purga conexões/atividades/métricas do Strava e limpa textos livres (`feedback` e `notes`) dos registros numéricos de treino remanescentes.
+6. Apaga o histórico de anamnese do aluno e amostras de saúde (`HealthMetricSample`), limpa percursos de GPS (`routePolyline` / `routeTrimmedMeters`) de corridas, purga conexões/atividades/métricas do Strava e limpa textos livres (`feedback` e `notes`) dos registros numéricos de treino remanescentes.
 7. Vínculos `ACTIVE` (como personal ou aluno) → `ENDED`; convites pendentes e share links criados → revogados.
 
 **Resposta 200:**
@@ -983,7 +993,7 @@ Erros: `400 VALIDATION_ERROR` se o e-mail não bater.
 
 #### `GET /students` — Bearer + `PERSONAL`
 
-Query: `limit`, `cursor`.
+Query: `limit`, `cursor`, `status=ACTIVE|INACTIVE|ALL` (padrão `ACTIVE`). O filtro se aplica aos alunos vinculados.
 
 **Resposta 200:** `StudentListResponse`.
 
@@ -994,6 +1004,12 @@ Query: `limit`, `cursor`.
       "linkId": "uuid",
       "studentId": "uuid",
       "name": "João Souza",
+      "status": "ACTIVE",
+      "email": "aluno@example.com",
+      "whatsapp": "+5511999998888",
+      "birthDate": "1996-04-12",
+      "goal": "HYPERTROPHY",
+      "goalNotes": null,
       "acceptedAt": "2026-12-07T10:00:00.000Z"
     }
   ],
@@ -1017,11 +1033,12 @@ Query: `limit`, `cursor`.
 #### `POST /invitations` — Bearer + `PERSONAL`
 
 ```json
-{ "expiresInHours": 168, "email": "aluno@example.com" }
+{ "expiresInHours": 168, "email": "aluno@example.com", "name": "João Souza", "whatsapp": "+5511999998888", "birthDate": "1996-04-12", "goal": "HYPERTROPHY" }
 ```
 
 - `expiresInHours`: opcional, inteiro 1–720; padrão 168h (7 dias).
 - `email`: opcional. Se omitido, `emailDeliveryStatus = SKIPPED`.
+- `name`, `whatsapp` (E.164), `birthDate` (YYYY-MM-DD), `goal` e `goalNotes` são opcionais. Objetivos: `HYPERTROPHY`, `WEIGHT_LOSS`, `CONDITIONING`, `RUNNING`, `HEALTH`, `OTHER`. Os dados do convite são copiados para o vínculo no aceite.
 - Falha de envio **não** impede criar o convite (`FAILED` fica visível no painel).
 
 **Resposta 201:** `InvitationCreated` (inclui `token`, `inviteeEmail`, `emailDeliveryStatus`, `lastEmailSentAt`).
@@ -1074,7 +1091,26 @@ Query: `limit`, `cursor`.
 
 **Resposta 200:** `StudentSummary`.
 
-- `404 NOT_FOUND` se o aluno não existe ou o vínculo não está ativo.
+- `404 NOT_FOUND` se o aluno não existe ou o vínculo foi encerrado.
+
+#### `PATCH /students/{id}` — Bearer + `PERSONAL`
+
+Edita `name`, `email` de contato, `whatsapp`, `birthDate`, `goal` e `goalNotes` no vínculo ativo ou inativo. Campos omitidos são preservados. Envie `null` para limpar um campo. Limpar o nome volta a mostrar o nome da conta. O e-mail de contato não altera o login. Retorna `200 StudentSummary`.
+
+#### `POST /students/{id}/deactivate` e `POST /students/{id}/activate` — Bearer + `PERSONAL`
+
+Retornam `200 { "status": "INACTIVE" }` e `200 { "status": "ACTIVE" }`, respectivamente. São idempotentes. O aluno inativo mantém login, rotinas existentes, sessões e conversa. O personal precisa reativá-lo para prescrever ou ativar um novo treino.
+
+#### Anamnese
+
+| Método | Rota | Acesso |
+|---|---|---|
+| GET, PUT | `/me/anamnesis` | Aluno autenticado |
+| GET, PUT | `/students/{id}/anamnesis` | Personal com vínculo ativo |
+
+`GET` retorna `200 AnamnesisView` ou JSON `null` quando ainda não há versão. `PUT` recebe `SaveAnamnesisRequest`, grava uma nova versão completa e retorna `200 AnamnesisView` com `updatedAt` e `updatedBy`. Campos omitidos são gravados como `null`, e `conditions` como `[]`. Se informado, `parqAnswers` contém os cinco campos booleanos descritos no OpenAPI.
+
+Um personal sem vínculo ativo recebe `404`. As respostas usam `Cache-Control: no-store`. A exclusão da conta do aluno apaga todas as versões.
 
 #### `DELETE /students/{id}/link` — Bearer
 
@@ -1237,6 +1273,7 @@ Erros:
 | Campo | Obrigatório | Regras |
 |---|---|---|
 | `file` | sim | JPEG, PNG, WEBP ou MP4; validado por magic bytes; máx. 10 MB por padrão |
+| `purpose` | não | `EXERCISE` (padrão) ou `CHAT`, com limites próprios descritos na seção de chat |
 | `source` | não | máx. 120; padrão `user_upload` |
 | `license` | não | máx. 120; padrão `proprietary` |
 | `attribution` | não | máx. 255 |
@@ -1340,11 +1377,11 @@ O que retorna:
 
 - Rotinas em que o usuário é `traineeId`.
 - Inclui rotinas próprias (`authorId === traineeId`).
-- Inclui rotinas de personal com vínculo **ativo**.
+- Inclui rotinas de personal com vínculo ativo ou inativo.
 - **Não inclui** rotinas que o usuário (personal) criou para outros alunos. Para isso, use `GET /students/{id}/routines`.
 - Rotinas **próprias** (`authorId` = usuário): todos os status, inclusive `DRAFT` e `ARCHIVED`.
 - Rotinas **atribuídas por personal**: apenas `ACTIVE` (rascunhos ficam ocultos ao aluno).
-- Não há filtro por status, nome ou aluno.
+- Use `status=DRAFT|ACTIVE|ARCHIVED` para filtrar. `GET /routines` também inclui rotinas e modelos do usuário como autor, inclusive prescrições para alunos.
 
 #### `POST /me/routines` — Bearer
 
@@ -1453,11 +1490,11 @@ Regras de segmentos:
 
 #### `GET /students/{id}/routines` — Bearer + `PERSONAL`
 
-Lista rotinas **autorais do personal** para o aluno vinculado. Query: `limit`, `cursor`.
+Lista rotinas **autorais do personal** para o aluno com vínculo ativo ou inativo. Query: `limit`, `cursor`, `status`.
 
 **Resposta 200:** `PaginatedResponse<RoutineSummary>`.
 
-- `404 NOT_FOUND` se não há vínculo ativo.
+- `404 NOT_FOUND` se não há vínculo ou se foi encerrado.
 
 #### `POST /students/{id}/routines` — Bearer + `PERSONAL`
 
@@ -1589,15 +1626,31 @@ Cria rotina `ASSIGNED` `DRAFT` a partir do template (exige vínculo ativo).
 - Não incrementa `revision`.
 - Não valida se a rotina tem treinos. Uma rotina vazia pode ser ativada.
 - `TEMPLATE` não pode ser ativada (`400`).
-- Não existe endpoint para arquivar/desarquivar.
+- A ativação arquiva a outra rotina `ASSIGNED` ativa do mesmo aluno, inclusive quando ela tem outro autor.
+
+#### `POST /routines/{id}/archive` e `POST /routines/{id}/unarchive` — Bearer (somente autor)
+
+`archive` muda o status para `ARCHIVED`. `unarchive` recupera uma rotina arquivada como `DRAFT`. Use `/activate` para publicá-la. Ambas retornam `200 RoutineStatusResponse` e preservam a revisão e as sessões.
+
+#### Bi-set e tri-set
+
+Em cada exercício, envie `groupKey` opcional (até 16 caracteres). Exercícios consecutivos com a mesma chave formam o grupo e o descanso do exercício vale após o último. A chave retorna na rotina, no pacote offline e no link público. `GET /me/workouts` traz um resumo dos exercícios com `id`, `position` e `groupKey`. Reenvie a chave ao salvar com `PUT /routines/{id}`.
 
 ---
 
+### Strava
+
+Envie `{ "returnTo": "app" }` ou `{ "returnTo": "web" }` em `POST /me/integrations/strava/connect` e abra o `authorizationUrl` até `expiresAt`. O destino padrão é o app. O callback público `GET /integrations/strava/callback` responde com redirecionamento para o app ou painel com `status=ok` ou `status=erro` e `motivo`. Após sucesso, consulte `GET /me/integrations/strava` para atualizar o estado da interface.
+
+O limite de sincronização manual retorna `429 RATE_LIMIT_EXCEEDED` com `error.details.retryAfterSeconds`. Os formatos de status, atividades, vínculo com sessão e séries estão na [especificação Strava](./spec-strava-integracao-v1.md).
+
 ### 4.9 Execução de treinos
+
+`effortRating` é opcional nos envios de sessões de musculação e corrida e na edição de sessão. Aceita inteiro de 1 a 10 ou `null` para limpar. As leituras retornam o campo, inclusive nas listas do personal.
 
 #### `GET /me/workouts` — Bearer
 
-Lista treinos de rotinas `ACTIVE` atribuídas ao usuário (próprias ou de personal com vínculo ativo).
+Lista treinos de rotinas `ACTIVE` atribuídas ao usuário (próprias ou de personal com vínculo ativo ou inativo).
 
 Query: `limit`, `cursor`.
 
@@ -1801,13 +1854,33 @@ Idempotente para link já revogado. `404 NOT_FOUND` se não pertence à rotina/u
 - Sem `Authorization`.
 - Retorna `404 NOT_FOUND` para token inválido, expirado, revogado, rotina indisponível ou vínculo encerrado.
 - Headers: `Referrer-Policy: no-referrer`, `Cache-Control: no-store`.
-- Projeção mínima: sem IDs, sem autor, sem aluno, sem emails, sem mídia.
+- Projeção mínima: sem IDs de usuários, autor, aluno ou e-mails. Cada exercício pode retornar `media` com `kind`, `url`, `thumbnailUrl` e `expiresAt`. A URL assinada abre sem login até o vencimento.
 
 > Hoje o link público não verifica o status da rotina: uma rotina `DRAFT` também pode ser lida publicamente se o link for criado. Correção registrada no documento de revisão.
 
 ---
 
 ### 4.12 Chat e denúncia de mensagem (Apple Guideline 1.2)
+
+#### Anexos e exclusão de mensagens
+
+Use `POST /media` ou `POST /media/upload-session` com `purpose: CHAT` para enviar mídia antes de criar a mensagem. Mídia de chat fica fora de `GET /me/media` e da biblioteca de exercícios.
+
+| Tipo | MIME | Limite |
+|---|---|---|
+| Foto | `image/jpeg`, `image/png`, `image/webp`, `image/heic` | 10 MB |
+| Vídeo | `video/mp4`, `video/quicktime` | 60 s e 50 MB, via `upload-session` |
+| Áudio | `audio/mp4`, `audio/aac`, `audio/mpeg` | 3 min e 10 MB |
+
+Em `POST /chat/threads/{id}/messages`, envie texto de até 2.000 caracteres, até quatro anexos em `attachments: [{ mediaId }]` ou ambos. Áudio precisa ser o único anexo. Cada mídia deve pertencer ao remetente, ter propósito `CHAT` e ser usada em uma única mensagem. Os dois participantes podem abrir o anexo e pedir outra URL em `POST /media/{id}/signed-url`.
+
+As mensagens retornam `attachments` (array vazio quando não houver) e `deletedAt`. O resumo da conversa traz `lastMessage.attachmentKind`. O remetente pode usar `DELETE /chat/threads/{threadId}/messages/{messageId}` nas primeiras 24 horas. A rota retorna `{ "deleted": true }` e mantém na conversa uma entrada com texto vazio, sem anexos e com a data de exclusão.
+
+#### Preferências de notificações
+
+`GET /me/notification-preferences` retorna as chaves `chat`, `treino`, `aula`, `sessao`, `parado` e `conta`. Todas vêm ligadas por padrão, exceto `parado`. Envie um subconjunto em `PATCH /me/notification-preferences` para atualizar. Uma preferência desligada vale para todos os dispositivos do usuário.
+
+Em `POST /me/device-tokens`, registre o token nativo para `IOS` ou `ANDROID`. Para `WEB`, envie a inscrição Web Push como string JSON no campo `token`. O iOS recebe os campos de navegação na raiz, e o Android em `data`. A notificação do navegador inclui a rota do painel em `url`.
 
 #### `POST /chat/threads/{threadId}/messages/{messageId}/report` — Bearer
 
@@ -1971,7 +2044,7 @@ As lacunas abaixo **não impedem começar o frontend**, mas precisam de decisão
 2. **Detalhe de exercício:** não existe `GET /exercises/{id}`.
 3. **Preview de convite:** não há endpoint para mostrar “Personal X te convidou” antes de aceitar (após aceite há `trainer` + `GET /me/trainers`).
 4. **Listagem de share links:** não há `GET /routines/{id}/share-links`; o token só aparece na criação.
-5. **Arquivar/excluir rotina, exercício e mídia:** enums existem, endpoints não.
+5. **Excluir rotina, exercício ou mídia individualmente:** essas operações ainda não têm endpoints.
 6. **Sessão em andamento / excluir sessão:** não existe status `IN_PROGRESS` nem exclusão individual; edição de metadados existe via `PATCH /me/workout-sessions/{id}` (janela de 7 dias).
 7. **Filtros de histórico:** não há filtro por data, treino ou período nas listagens de sessões e histórico (há janela `from`/`to` em `load-evolution` e `health-metrics`).
 8. **Contagem total:** paginação por cursor não retorna `total` (exceto `GET /me/external-activities`, que usa `page`/`perPage`/`total`).
@@ -1982,7 +2055,7 @@ As lacunas abaixo **não impedem começar o frontend**, mas precisam de decisão
 13. **`plannedSetId` de outro treino:** corrigir validação de escopo.
 14. **Erros por campo:** evoluir `details.issues` para incluir chave do campo.
 15. **Unidade de carga:** hoje só kg; decidir se haverá preferência lb.
-16. **RPE/RIR por sessão:** ainda não há campo numérico de RPE na sessão (previsto na issue #17); execução de corrida (`POST/GET /me/run-sessions`, `GET /students/{id}/run-sessions/{sessionId}`) e integração Strava já estão disponíveis. Notas por série existem em `SessionSet.notes`.
+16. **Esforço percebido (RPE):** `effortRating` aceita inteiro de 1 a 10 ou `null` em `POST /me/workout-sessions`, `PATCH /me/workout-sessions/{id}` e `POST /me/run-sessions`. As leituras do aluno e do personal devolvem o campo. Sessões anteriores retornam `null`.
 17. **Cadastro como PERSONAL:** decidir se precisa de verificação/aprovação.
 
 ---

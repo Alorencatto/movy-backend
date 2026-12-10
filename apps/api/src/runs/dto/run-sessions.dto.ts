@@ -136,6 +136,13 @@ export class SubmitRunSessionDto {
   @MaxLength(2000)
   feedback?: string | null;
 
+  @ApiPropertyOptional({ type: 'integer', minimum: 1, maximum: 10, nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  effortRating?: number | null;
+
   @ApiProperty({ example: 5000 })
   @IsInt()
   @Min(0)

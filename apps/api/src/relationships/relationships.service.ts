@@ -1,11 +1,12 @@
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/push.types';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ErrorCode } from '@open-gym/domain';
-import { EmailDeliveryStatus, UserRole } from '@prisma/client';
+import { EmailDeliveryStatus, Prisma, UserRole } from '@prisma/client';
 import { generateOpaqueToken, normalizeEmail, sha256Hex } from '../common/crypto/crypto.util';
 import { AppException } from '../common/errors/app.exception';
 import { buildPaginatedResponse, decodeCursor } from '../common/pagination/cursor';
-import type { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
 import type { EnvConfig } from '../config/env.schema';
 import { PrismaService } from '../database/prisma.service';
 import { EMAIL_PROVIDER, type EmailProvider } from '../email/email.types';
@@ -13,7 +14,9 @@ import { MediaService } from '../media/media.service';
 import type {
   AcceptInvitationDto,
   CreateInvitationDto,
+  ListStudentsQueryDto,
   ResendInvitationDto,
+  UpdateStudentDto,
 } from './dto/relationships.dto';
 import { buildInvitationEmailContent } from './invitation-email.util';
 import { daysSinceUtc } from './last-workout.util';
@@ -29,12 +32,23 @@ const avatarMediaSelect = {
   status: true,
 } as const;
 
+const studentProfileSelect = {
+  status: true,
+  studentName: true,
+  inviteeEmail: true,
+  whatsapp: true,
+  birthDate: true,
+  goal: true,
+  goalNotes: true,
+} as const;
+
 @Injectable()
 export class RelationshipsService {
   private readonly defaultInvitationTtlHours: number;
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
     configService: ConfigService<EnvConfig, true>,
     @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
     private readonly mediaService: MediaService,
@@ -61,7 +75,21 @@ export class RelationshipsService {
     }
   }
 
-  async listStudentsAndInvitations(trainerId: string, query: CursorPaginationQueryDto) {
+  async hasOpenLink(trainerId: string, studentId: string): Promise<boolean> {
+    const link = await this.prisma.trainerStudentLink.findFirst({
+      where: { trainerId, studentId, status: { not: 'ENDED' } },
+      select: { id: true },
+    });
+    return link !== null;
+  }
+
+  async assertOpenLink(trainerId: string, studentId: string): Promise<void> {
+    if (!(await this.hasOpenLink(trainerId, studentId))) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Student link not found.');
+    }
+  }
+
+  async listStudentsAndInvitations(trainerId: string, query: ListStudentsQueryDto) {
     const limit = query.limit ?? 20;
     const decoded = query.cursor ? decodeCursor<LinkCursor>(query.cursor) : null;
     const now = new Date();
@@ -69,7 +97,7 @@ export class RelationshipsService {
     const links = await this.prisma.trainerStudentLink.findMany({
       where: {
         trainerId,
-        status: 'ACTIVE',
+        status: query.status === 'ALL' ? { not: 'ENDED' } : query.status ?? 'ACTIVE',
         ...(decoded
           ? {
               OR: [
@@ -87,6 +115,7 @@ export class RelationshipsService {
       select: {
         id: true,
         acceptedAt: true,
+        ...studentProfileSelect,
         student: {
           select: {
             id: true,
@@ -107,7 +136,7 @@ export class RelationshipsService {
         return {
           linkId: l.id,
           studentId: l.student.id,
-          name: l.student.name,
+          ...this.studentProfileView(l),
           acceptedAt: l.acceptedAt.toISOString(),
           lastWorkoutAt: lastWorkoutAt?.toISOString() ?? null,
           daysSinceLastWorkout: lastWorkoutAt ? daysSinceUtc(lastWorkoutAt, now) : null,
@@ -147,24 +176,29 @@ export class RelationshipsService {
     const expiresAt = new Date(Date.now() + ttlHours * 60 * 60 * 1000);
     const token = generateOpaqueToken(32);
     const tokenHash = sha256Hex(token);
-    const inviteeEmail = dto.email ? normalizeEmail(dto.email) : null;
+    const profileData = this.studentProfileData(dto);
+    const inviteeEmail = profileData.inviteeEmail ?? null;
 
-    const invitation = await this.prisma.invitation.create({
-      data: {
-        trainerId,
-        tokenHash,
-        expiresAt,
-        inviteeEmail,
-        emailDeliveryStatus: inviteeEmail ? EmailDeliveryStatus.PENDING : EmailDeliveryStatus.SKIPPED,
-      },
-      select: {
-        id: true,
-        expiresAt: true,
-        createdAt: true,
-        inviteeEmail: true,
-        lastEmailSentAt: true,
-        emailDeliveryStatus: true,
-      },
+    const invitation = await this.prisma.$transaction(async (tx) => {
+      await this.assertActiveInviteParticipants(tx, [trainerId]);
+      return tx.invitation.create({
+        data: {
+          trainerId,
+          tokenHash,
+          expiresAt,
+          ...profileData,
+          inviteeEmail,
+          emailDeliveryStatus: inviteeEmail ? EmailDeliveryStatus.PENDING : EmailDeliveryStatus.SKIPPED,
+        },
+        select: {
+          id: true,
+          expiresAt: true,
+          createdAt: true,
+          inviteeEmail: true,
+          lastEmailSentAt: true,
+          emailDeliveryStatus: true,
+        },
+      });
     });
 
     let emailDeliveryStatus = invitation.emailDeliveryStatus;
@@ -262,7 +296,12 @@ export class RelationshipsService {
     );
 
     const updated = await this.prisma.invitation.update({
-      where: { id: invitation.id },
+      where: {
+        id: invitation.id,
+        acceptedAt: null,
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+      },
       data: {
         tokenHash,
         inviteeEmail,
@@ -277,6 +316,15 @@ export class RelationshipsService {
         lastEmailSentAt: true,
         emailDeliveryStatus: true,
       },
+    }).catch((error: unknown) => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new AppException(
+          HttpStatus.CONFLICT,
+          ErrorCode.INVITATION_ALREADY_USED,
+          'Invitation is no longer available.',
+        );
+      }
+      throw error;
     });
 
     return {
@@ -303,6 +351,12 @@ export class RelationshipsService {
         revokedAt: true,
         acceptedBy: true,
         acceptedAt: true,
+        studentName: true,
+        inviteeEmail: true,
+        whatsapp: true,
+        birthDate: true,
+        goal: true,
+        goalNotes: true,
       },
     });
 
@@ -355,10 +409,12 @@ export class RelationshipsService {
     }
 
     const link = await this.prisma.$transaction(async (tx) => {
+      await this.assertActiveInviteParticipants(tx, [userId, invitation.trainerId]);
       // Atomic claim prevents concurrent acceptance race conditions
       const claimed = await tx.invitation.updateMany({
         where: {
           id: invitation.id,
+          tokenHash,
           acceptedAt: null,
           revokedAt: null,
           expiresAt: { gt: now },
@@ -377,20 +433,20 @@ export class RelationshipsService {
         );
       }
 
-      const existingActiveLink = await tx.trainerStudentLink.findFirst({
+      const existingLink = await tx.trainerStudentLink.findFirst({
         where: {
           trainerId: invitation.trainerId,
           studentId: userId,
-          status: 'ACTIVE',
+          status: { not: 'ENDED' },
         },
         select: { id: true },
       });
 
-      if (existingActiveLink) {
+      if (existingLink) {
         throw new AppException(
           HttpStatus.CONFLICT,
           ErrorCode.LINK_ALREADY_EXISTS,
-          'An active link with this trainer already exists.',
+          'A link with this trainer already exists.',
         );
       }
 
@@ -414,6 +470,12 @@ export class RelationshipsService {
           studentId: userId,
           status: 'ACTIVE',
           acceptedAt: now,
+          studentName: invitation.studentName,
+          inviteeEmail: invitation.inviteeEmail,
+          whatsapp: invitation.whatsapp,
+          birthDate: invitation.birthDate,
+          goal: invitation.goal,
+          goalNotes: invitation.goalNotes,
         },
         select: {
           id: true,
@@ -430,8 +492,22 @@ export class RelationshipsService {
           },
         },
       });
+    }).catch((error: unknown) => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new AppException(
+          HttpStatus.CONFLICT,
+          ErrorCode.LINK_ALREADY_EXISTS,
+          'A link with this trainer already exists.',
+        );
+      }
+      throw error;
     });
 
+    const student = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true } });
+    await this.notifications.enqueue(link.trainerId, NotificationType.LINK_CREATED, {
+      senderId: userId, traineeId: userId, title: `${student.name} entrou na sua turma`,
+      message: 'Monte o primeiro treino',
+    }, `link-created:${link.id}`);
     return {
       linkId: link.id,
       trainerId: link.trainerId,
@@ -517,11 +593,12 @@ export class RelationshipsService {
       where: {
         trainerId,
         studentId,
-        status: 'ACTIVE',
+        status: { not: 'ENDED' },
       },
       select: {
         id: true,
         acceptedAt: true,
+        ...studentProfileSelect,
         student: {
           select: {
             id: true,
@@ -541,12 +618,80 @@ export class RelationshipsService {
 
     return {
       id: link.student.id,
-      name: link.student.name,
+      ...this.studentProfileView(link),
       linkId: link.id,
       linkedAt: link.acceptedAt.toISOString(),
       lastWorkoutAt: lastWorkoutAt?.toISOString() ?? null,
       daysSinceLastWorkout: lastWorkoutAt ? daysSinceUtc(lastWorkoutAt) : null,
       avatar: this.mediaService.buildAvatarView(this.activeAvatar(link.student.avatarMedia)),
+    };
+  }
+
+  async updateStudent(trainerId: string, studentId: string, dto: UpdateStudentDto) {
+    const data = this.studentProfileData(dto);
+    if (Object.values(data).every((value) => value === undefined)) {
+      return this.getStudentSummary(trainerId, studentId);
+    }
+    const updated = await this.prisma.trainerStudentLink.updateMany({
+      where: { trainerId, studentId, status: { not: 'ENDED' } },
+      data,
+    });
+    if (updated.count === 0) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Student not found.');
+    }
+    return this.getStudentSummary(trainerId, studentId);
+  }
+
+  async setStudentStatus(trainerId: string, studentId: string, status: 'ACTIVE' | 'INACTIVE') {
+    const updated = await this.prisma.trainerStudentLink.updateMany({
+      where: { trainerId, studentId, status: { not: 'ENDED' } },
+      data: { status },
+    });
+    if (updated.count === 0) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Student not found.');
+    }
+    return { status };
+  }
+
+  private async assertActiveInviteParticipants(tx: Prisma.TransactionClient, ids: string[]) {
+    // Account deletion locks the user before clearing invitation and link data.
+    const activeUsers = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM users
+      WHERE id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))}) AND status = 'ACTIVE'
+      ORDER BY id FOR SHARE
+    `;
+    if (activeUsers.length !== ids.length) {
+      throw new AppException(
+        HttpStatus.NOT_FOUND,
+        ErrorCode.INVITATION_INVALID,
+        'Invitation is invalid or unavailable.',
+      );
+    }
+  }
+
+  private studentProfileData(dto: UpdateStudentDto) {
+    const { name, email, whatsapp, birthDate, goal, goalNotes } = dto;
+    return {
+      studentName: name,
+      inviteeEmail: email == null ? email : normalizeEmail(email),
+      whatsapp,
+      birthDate: birthDate == null ? birthDate : new Date(birthDate),
+      goal,
+      goalNotes,
+    };
+  }
+
+  private studentProfileView(link: Prisma.TrainerStudentLinkGetPayload<{
+    select: typeof studentProfileSelect & { student: { select: { name: true } } };
+  }>) {
+    return {
+      status: link.status,
+      name: link.studentName ?? link.student.name,
+      email: link.inviteeEmail,
+      whatsapp: link.whatsapp,
+      birthDate: link.birthDate?.toISOString().slice(0, 10) ?? null,
+      goal: link.goal,
+      goalNotes: link.goalNotes,
     };
   }
 
@@ -587,26 +732,36 @@ export class RelationshipsService {
     const now = new Date();
     const link = await this.prisma.trainerStudentLink.findFirst({
       where: {
-        status: 'ACTIVE',
+        status: { not: 'ENDED' },
         OR: [
           { trainerId: actorId, studentId: targetUserId },
           { studentId: actorId, trainerId: targetUserId },
         ],
       },
-      select: { id: true },
+      select: { id: true, trainerId: true, studentId: true },
     });
 
     if (!link) {
-      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Active link not found.');
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Student link not found.');
     }
 
-    await this.prisma.trainerStudentLink.update({
-      where: { id: link.id },
+    const ended = await this.prisma.trainerStudentLink.updateMany({
+      where: { id: link.id, status: { not: 'ENDED' } },
       data: {
         status: 'ENDED',
         endedAt: now,
       },
     });
+
+    if (ended.count) {
+      const actor = await this.prisma.user.findUniqueOrThrow({ where: { id: actorId }, select: { name: true } });
+      await this.notifications.enqueue(targetUserId, NotificationType.LINK_ENDED, {
+        senderId: actorId, traineeId: link.studentId,
+        message: actorId === link.trainerId
+          ? `${actor.name} encerrou o acompanhamento`
+          : `${actor.name} saiu da sua turma`,
+      }, `link-ended:${link.id}`);
+    }
 
     return { ended: true, endedAt: now.toISOString() };
   }

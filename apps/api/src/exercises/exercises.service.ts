@@ -41,6 +41,7 @@ const EXERCISE_SELECT = {
   },
   media: {
     orderBy: { position: 'asc' as const },
+    where: { mediaAsset: { status: 'ACTIVE', purpose: 'EXERCISE' } },
     select: {
       position: true,
       mediaAsset: {
@@ -94,10 +95,9 @@ export class ExercisesService {
         ...(query.q
           ? [
               {
-                OR: [
-                  { name: { contains: query.q.trim(), mode: 'insensitive' as const } },
-                  { instructions: { contains: query.q.trim(), mode: 'insensitive' as const } },
-                ],
+                searchText: {
+                  contains: query.q.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(),
+                },
               },
             ]
           : []),
@@ -307,6 +307,7 @@ export class ExercisesService {
       where: {
         id: { in: mediaIds },
         status: 'ACTIVE',
+        purpose: 'EXERCISE',
         OR: [{ ownerId: null }, { ownerId: userId }],
       },
       select: { id: true },

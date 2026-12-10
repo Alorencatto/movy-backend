@@ -53,6 +53,7 @@ export class MediaController {
       required: ['file'],
       properties: {
         file: { type: 'string', format: 'binary' },
+        purpose: { type: 'string', enum: ['EXERCISE', 'CHAT'], default: 'EXERCISE' },
         source: { type: 'string' },
         license: { type: 'string' },
         attribution: { type: 'string' },
@@ -89,10 +90,7 @@ export class MediaController {
     description: 'Upload session created for @vercel/blob/client upload()',
     type: BlobUploadSessionResponseDto,
   })
-  createUploadSession(
-    @CurrentUser() user: AuthUser,
-    @Body() dto: CreateBlobUploadSessionDto,
-  ) {
+  createUploadSession(@CurrentUser() user: AuthUser, @Body() dto: CreateBlobUploadSessionDto) {
     return this.mediaService.createBlobUploadSession(user.id, dto);
   }
 
@@ -132,10 +130,7 @@ export class MediaController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Soft-delete owned media and detach from exercises' })
   @ApiResponse({ status: 200, description: 'Media deleted' })
-  deleteOwned(
-    @CurrentUser() user: AuthUser,
-    @Param('id', new ParseUUIDPipe()) id: string,
-  ) {
+  deleteOwned(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.mediaService.softDeleteOwnedMedia(user.id, id);
   }
 
@@ -144,10 +139,7 @@ export class MediaController {
   @ApiOperation({ summary: 'Create a short-lived signed URL for media suitable for img/video src' })
   @ApiResponse({ status: 201, description: 'Signed URL created' })
   @ApiResponse({ status: 404, description: 'Media not found or inaccessible' })
-  createSignedUrl(
-    @CurrentUser() user: AuthUser,
-    @Param('id', new ParseUUIDPipe()) id: string,
-  ) {
+  createSignedUrl(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.mediaService.createSignedUrl(id, user.id);
   }
 
@@ -164,7 +156,14 @@ export class MediaController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
     const result = await this.mediaService.getAuthorizedMediaStream(id, user.id, rangeHeader);
-    this.applyMediaHeaders(res, result.mimeType, result.byteSize, true, result.range);
+    this.applyMediaHeaders(
+      res,
+      result.mimeType,
+      result.byteSize,
+      true,
+      result.range,
+      result.purpose,
+    );
     return result.stream;
   }
 
@@ -187,7 +186,14 @@ export class MediaController {
       query.sig,
       rangeHeader,
     );
-    this.applyMediaHeaders(res, result.mimeType, result.byteSize, false, result.range);
+    this.applyMediaHeaders(
+      res,
+      result.mimeType,
+      result.byteSize,
+      false,
+      result.range,
+      result.purpose,
+    );
     return result.stream;
   }
 
@@ -197,6 +203,7 @@ export class MediaController {
     byteSize: number,
     privateCache: boolean,
     range: { start: number; end: number; length: number } | null,
+    purpose: 'EXERCISE' | 'CHAT',
   ): void {
     res.setHeader('Content-Type', mimeType);
     res.setHeader('Accept-Ranges', 'bytes');
@@ -204,7 +211,11 @@ export class MediaController {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader(
       'Cache-Control',
-      privateCache ? 'private, max-age=3600' : 'private, max-age=60',
+      purpose === 'CHAT'
+        ? 'private, no-store'
+        : privateCache
+          ? 'private, max-age=3600'
+          : 'private, max-age=60',
     );
 
     if (range) {

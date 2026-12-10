@@ -180,6 +180,7 @@ const responseSchemas = {
       id: { type: 'string', format: 'uuid' },
       exerciseId: { type: 'string', format: 'uuid' },
       position: { type: 'integer' },
+      groupKey: { type: 'string', maxLength: 16, nullable: true },
       restSeconds: { type: 'integer', nullable: true },
       notes: { type: 'string', nullable: true },
       exercise: {
@@ -275,6 +276,18 @@ const responseSchemas = {
       routineName: { type: 'string' },
       routineRevision: { type: 'integer' },
       authorId: { type: 'string', format: 'uuid' },
+      exercises: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['id', 'position', 'groupKey'],
+          properties: {
+            id: { type: 'string', format: 'uuid' },
+            position: { type: 'integer' },
+            groupKey: { type: 'string', maxLength: 16, nullable: true },
+          },
+        },
+      },
       exerciseCount: { type: 'integer' },
       segmentCount: { type: 'integer' },
     },
@@ -443,6 +456,9 @@ const doc = {
   },
   security: [{ bearer: [] }, { devUser: [] }],
 };
+
+const stravaCallback = doc.paths['/v1/integrations/strava/callback']?.get;
+if (stravaCallback) stravaCallback.security = [];
 
 // Attach useful response refs on key operations without rewriting Nest metadata wholesale.
 const enrich = [

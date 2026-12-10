@@ -33,11 +33,13 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
     "express": "^5.3.0",
+    "mediainfo.js": "^0.3.9",
     "multer": "^1.4.5-lts.2",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "web-push": "^3.6.7",
     "zod": "^3.24.2"
   },
   "devDependencies": {
@@ -50,6 +52,7 @@
     "@types/node": "^22.14.0",
     "@types/passport-jwt": "^4.0.1",
     "@types/supertest": "^6.0.3",
+    "@types/web-push": "^3.6.4",
     "@vercel/node": "^37.0.0",
     "eslint": "^9.24.0",
     "jest": "29.7.0",

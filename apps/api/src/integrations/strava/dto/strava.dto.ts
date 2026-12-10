@@ -12,6 +12,13 @@ import {
   Min,
 } from 'class-validator';
 
+export class ConnectStravaDto {
+  @ApiPropertyOptional({ enum: ['app', 'web'], default: 'app' })
+  @IsOptional()
+  @IsIn(['app', 'web'])
+  returnTo?: 'app' | 'web';
+}
+
 export class DisconnectStravaDto {
   @ApiProperty({ example: true })
   @IsBoolean()
@@ -68,16 +75,16 @@ export class StravaStatusResponseDto {
   @ApiProperty()
   connected!: boolean;
 
-  @ApiPropertyOptional({ nullable: true })
+  @ApiProperty({ type: String, nullable: true })
   athleteId!: string | null;
 
-  @ApiPropertyOptional({ nullable: true })
+  @ApiProperty({ type: String, nullable: true })
   scope!: string | null;
 
-  @ApiPropertyOptional({ format: 'date-time', nullable: true })
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
   connectedAt!: string | null;
 
-  @ApiPropertyOptional({ format: 'date-time', nullable: true })
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
   lastSyncAt!: string | null;
 
   @ApiProperty({ enum: ['CONNECTED', 'DISCONNECTED', 'EXPIRED', 'REVOKED', 'ERROR'] })
@@ -100,6 +107,53 @@ export class StravaDisconnectResponseDto {
 export class StravaSyncResponseDto {
   @ApiProperty({ example: true })
   enqueued!: boolean;
+}
+
+class StravaSyncRateLimitDetailsDto {
+  @ApiProperty({ type: 'integer', minimum: 1, example: 1740 })
+  retryAfterSeconds!: number;
+}
+
+class StravaSyncRateLimitErrorDto {
+  @ApiProperty({ enum: ['RATE_LIMIT_EXCEEDED'] })
+  code!: string;
+
+  @ApiProperty()
+  message!: string;
+
+  @ApiProperty()
+  requestId!: string;
+
+  @ApiPropertyOptional({
+    type: StravaSyncRateLimitDetailsDto,
+    description: 'Present when the hourly sync cooldown is active',
+  })
+  details?: StravaSyncRateLimitDetailsDto;
+}
+
+export class StravaSyncRateLimitResponseDto {
+  @ApiProperty({ type: StravaSyncRateLimitErrorDto })
+  error!: StravaSyncRateLimitErrorDto;
+}
+
+class ExternalActivitySplitDto {
+  @ApiProperty({ type: 'integer' })
+  distance!: number;
+
+  @ApiProperty({ type: 'integer' })
+  elapsedTime!: number;
+
+  @ApiProperty({ type: 'integer' })
+  movingTime!: number;
+
+  @ApiProperty({ type: 'integer', nullable: true })
+  paceSecPerKm!: number | null;
+
+  @ApiProperty({ type: 'integer', nullable: true })
+  avgHr!: number | null;
+
+  @ApiProperty({ type: 'integer', nullable: true })
+  elevationDiff!: number | null;
 }
 
 export class ExternalActivityResponseDto {
@@ -130,34 +184,34 @@ export class ExternalActivityResponseDto {
   @ApiProperty()
   distanceMeters!: number;
 
-  @ApiPropertyOptional({ nullable: true })
+  @ApiProperty({ type: Number, nullable: true })
   elevationGainM!: number | null;
 
-  @ApiPropertyOptional({ nullable: true })
+  @ApiProperty({ type: Number, nullable: true })
   avgSpeedMps!: number | null;
 
-  @ApiPropertyOptional({ nullable: true })
+  @ApiProperty({ type: Number, nullable: true })
   avgHeartRate!: number | null;
 
-  @ApiPropertyOptional({ nullable: true })
+  @ApiProperty({ type: Number, nullable: true })
   maxHeartRate!: number | null;
 
-  @ApiPropertyOptional({ nullable: true })
+  @ApiProperty({ type: Number, nullable: true })
   calories!: number | null;
 
   @ApiProperty()
   isManual!: boolean;
 
-  @ApiProperty({ isArray: true, type: Object })
-  splits!: unknown[];
+  @ApiProperty({ type: [ExternalActivitySplitDto] })
+  splits!: ExternalActivitySplitDto[];
 
   @ApiProperty({ enum: ['UNMATCHED', 'SUGGESTED', 'MATCHED', 'IGNORED'] })
   matchStatus!: string;
 
-  @ApiPropertyOptional({ nullable: true })
+  @ApiProperty({ type: Number, nullable: true })
   matchConfidence!: number | null;
 
-  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
   matchedSessionId!: string | null;
 
   @ApiProperty({ format: 'date-time' })

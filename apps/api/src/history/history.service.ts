@@ -212,7 +212,7 @@ export class HistoryService {
     exerciseId: string,
     query: LoadEvolutionQueryDto,
   ) {
-    await this.relationshipsService.assertActiveLink(trainerId, studentId);
+    await this.relationshipsService.assertOpenLink(trainerId, studentId);
     return this.getLoadEvolutionForTrainee(studentId, exerciseId, query);
   }
 

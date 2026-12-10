@@ -6,7 +6,7 @@ import { AppException } from '../../common/errors/app.exception';
 import type { StorageProvider } from './storage-provider.interface';
 
 const SAFE_STORAGE_KEY_RE =
-  /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(jpg|png|webp|mp4)$/;
+  /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(jpg|png|webp|mp4|heic|mov|m4a|aac|mp3)$/;
 
 @Injectable()
 export class BlobStorageProvider implements StorageProvider {

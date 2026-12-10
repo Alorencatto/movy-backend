@@ -54,6 +54,67 @@ Worker: `POST /v1/internal/strava/worker` + Vercel Cron minuto a minuto.
 
 Códigos: `STRAVA_NOT_CONNECTED`, `STRAVA_REVOKED`, `STRAVA_RATE_LIMITED`, `STRAVA_ACTIVITY_NOT_FOUND`, `STRAVA_NOT_CONFIGURED`, `RUN_SESSION_ALREADY_HAS_ACTIVITY`.
 
+### 6.1 OAuth e estado da conexão
+
+1. Faça `POST /me/integrations/strava/connect` com `{ "returnTo": "app" }` no app ou `{ "returnTo": "web" }` no painel. Corpo omitido equivale a `app`. O `201` retorna `{ authorizationUrl, expiresAt }`. Abra a URL no navegador antes de `expiresAt` (10 minutos).
+2. O Strava volta ao endpoint público `GET /integrations/strava/callback`. A API consome o estado de uso único e responde `302` para `movy://integracoes/strava` no app ou `https://painel.movy.app/integracoes/strava` na web. A query contém `status=ok` na conexão concluída, ou `status=erro&motivo=...` com `acesso_negado`, `estado_invalido` ou `falha_conexao`. Sem estado válido, a API usa o destino do app.
+3. A tela de destino consulta `GET /me/integrations/strava` após o retorno para ler o estado persistido:
+
+   ```ts
+   interface StravaStatus {
+     connected: boolean;
+     athleteId: string | null;
+     scope: string | null;
+     connectedAt: string | null; // ISO 8601
+     lastSyncAt: string | null;  // ISO 8601
+     status: 'CONNECTED' | 'DISCONNECTED' | 'EXPIRED' | 'REVOKED' | 'ERROR';
+   }
+   ```
+
+O campo `connected` indica uma conexão que não foi revogada. `status` também indica expiração do token e erros de sincronização.
+
+`POST /me/integrations/strava/sync` retorna `202 { "enqueued": true }`. Uma solicitação durante a janela de uma hora desde o último backfill recebe `429` com `error.code = "RATE_LIMIT_EXCEEDED"` e `error.details.retryAfterSeconds`. O limite geral da API também pode responder `429` com o mesmo código, sem esse campo.
+
+### 6.2 Atividades importadas
+
+- `GET /me/external-activities` retorna `{ items: ExternalActivity[], page: number, perPage: number, total: number }`.
+- `GET /me/external-activities/{id}` retorna `200 ExternalActivity`.
+- `POST /me/external-activities/{id}/match` recebe `{ sessionId: string }` e retorna `201 ExternalActivity` com `matchStatus: 'MATCHED'` e `matchedSessionId` preenchido.
+- `GET /me/external-activities/{id}/streams` retorna um objeto com as séries disponíveis: `time`, `distance`, `heartrate`, `velocity_smooth`, `altitude` e `latlng`. Cada série tem `data` com até 500 pontos e pode ter os metadados originais `original_size`, `resolution` e `series_type`. Os pontos são números, com exceção de `latlng`, que contém pares `[latitude, longitude]`. Uma série indisponível fica ausente.
+
+```ts
+interface ExternalActivity {
+  id: string;
+  provider: 'strava';
+  providerActivityId: string;
+  sportType: string;
+  name: string;
+  startedAt: string; // ISO 8601
+  elapsedSeconds: number;
+  movingSeconds: number;
+  distanceMeters: number;
+  elevationGainM: number | null;
+  avgSpeedMps: number | null;
+  avgHeartRate: number | null;
+  maxHeartRate: number | null;
+  calories: number | null;
+  isManual: boolean;
+  splits: Array<{
+    distance: number; // metros
+    elapsedTime: number; // segundos
+    movingTime: number; // segundos
+    paceSecPerKm: number | null;
+    avgHr: number | null;
+    elevationDiff: number | null;
+  }>;
+  matchStatus: 'UNMATCHED' | 'SUGGESTED' | 'MATCHED' | 'IGNORED';
+  matchConfidence: number | null;
+  matchedSessionId: string | null;
+  fetchedAt: string; // ISO 8601
+  attribution: 'Powered by Strava';
+}
+```
+
 ## 7. Matching (0–100)
 
 Data exata +40; weekday +25; ±1 dia +10; distância ±10/25/40% → +30/+20/+10; pace na faixa +20 / ±15s +10; sem outra execução no workout +10.
@@ -74,6 +135,6 @@ Consentimento + versão; disconnect chama deauthorize + purga física de `Extern
 
 ## 10. Env
 
-`STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`, `STRAVA_REDIRECT_URI`, `STRAVA_WEBHOOK_VERIFY_TOKEN`, `STRAVA_WEBHOOK_SUBSCRIPTION_ID`, `STRAVA_TOKEN_ENCRYPTION_KEY`, `STRAVA_TOKEN_KEY_VERSION`, `STRAVA_API_BASE_URL`, `STRAVA_BACKFILL_DAYS`, `STRAVA_BACKFILL_REQUESTS_PER_TICK`, `STRAVA_WORKER_SECRET`, `STRAVA_SYNC_POLL_INTERVAL_MS`, `MOVY_APP_STRAVA_REDIRECT`, `CRON_SECRET`.
+`STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`, `STRAVA_REDIRECT_URI`, `STRAVA_WEBHOOK_VERIFY_TOKEN`, `STRAVA_WEBHOOK_SUBSCRIPTION_ID`, `STRAVA_TOKEN_ENCRYPTION_KEY`, `STRAVA_TOKEN_KEY_VERSION`, `STRAVA_API_BASE_URL`, `STRAVA_BACKFILL_DAYS`, `STRAVA_BACKFILL_REQUESTS_PER_TICK`, `STRAVA_WORKER_SECRET`, `STRAVA_SYNC_POLL_INTERVAL_MS`, `MOVY_APP_STRAVA_REDIRECT`, `MOVY_WEB_STRAVA_REDIRECT`, `CRON_SECRET`.
 
 Sem chaves (dev ou prod): rotas Strava retornam `503 STRAVA_NOT_CONFIGURED`. Se qualquer variável core Strava for definida, o conjunto completo é obrigatório.

@@ -1,3 +1,5 @@
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/push.types';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode } from '@open-gym/domain';
 import { Prisma, type RunExecutionSource } from '@prisma/client';
@@ -22,6 +24,7 @@ type RunSessionRow = Prisma.WorkoutSessionGetPayload<{ include: typeof RUN_INCLU
 export class RunsService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
     private readonly relationshipsService: RelationshipsService,
   ) {}
 
@@ -62,6 +65,7 @@ export class RunsService {
     }
 
     let routineId: string | null = null;
+    let trainerId: string | undefined;
     const workoutId: string | null = dto.workoutId ?? null;
     let routineRevision: number | null = dto.routineRevision ?? null;
 
@@ -78,6 +82,7 @@ export class RunsService {
         );
       }
       routineId = workout.routineId;
+      trainerId = workout.routine.authorId;
       if (routineRevision == null) routineRevision = workout.routine.revision;
     }
 
@@ -102,6 +107,7 @@ export class RunsService {
             finishedAt,
             status: 'COMPLETED',
             feedback: dto.feedback?.trim() || null,
+      ...(dto.effortRating != null ? { effortRating: dto.effortRating } : {}),
             requestHash,
           },
         });
@@ -146,6 +152,21 @@ export class RunsService {
         });
       });
 
+      const trainers = trainerId && trainerId !== userId
+        ? [{ trainerId }]
+        : await this.prisma.trainerStudentLink.findMany({
+            where: { studentId: userId, status: 'ACTIVE' }, select: { trainerId: true },
+          });
+      if (trainers.length) {
+        const trainee = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true } });
+        for (const recipient of trainers) {
+          await this.notifications.enqueue(recipient.trainerId, NotificationType.RUN_SESSION_COMPLETED, {
+            senderId: userId, traineeId: userId, sessionId: dto.id,
+            title: `${trainee.name} correu ${(dto.distanceMeters / 1000).toLocaleString('pt-BR')} km`,
+            message: `${Math.round(dto.movingSeconds / 60)} min`,
+          }, `run-completed:${dto.id}:${recipient.trainerId}`);
+        }
+      }
       return { created: true, body: this.serialize(created) };
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -178,7 +199,7 @@ export class RunsService {
   }
 
   async getStudentRunSession(trainerId: string, studentId: string, sessionId: string) {
-    await this.relationshipsService.assertActiveLink(trainerId, studentId);
+    await this.relationshipsService.assertOpenLink(trainerId, studentId);
     const row = await this.prisma.workoutSession.findFirst({
       where: { id: sessionId, traineeId: studentId, modality: 'RUNNING' },
       include: RUN_INCLUDE,
@@ -193,7 +214,7 @@ export class RunsService {
   }
 
   async listStudentRunSessions(trainerId: string, studentId: string) {
-    await this.relationshipsService.assertActiveLink(trainerId, studentId);
+    await this.relationshipsService.assertOpenLink(trainerId, studentId);
     const rows = await this.prisma.workoutSession.findMany({
       where: {
         traineeId: studentId,
@@ -332,6 +353,7 @@ export class RunsService {
       finishedAt: session.finishedAt.toISOString(),
       status: session.status,
       feedback: session.feedback,
+      effortRating: session.effortRating,
       runDataRemovedAt: session.runDataRemovedAt?.toISOString() ?? null,
       createdAt: session.createdAt.toISOString(),
       run: run
@@ -378,6 +400,7 @@ export class RunsService {
       startedAt: full.startedAt,
       finishedAt: full.finishedAt,
       status: full.status,
+      effortRating: full.effortRating,
       executed: true,
       source: full.run?.source ?? null,
       distanceMeters: full.run?.distanceMeters ?? null,
@@ -416,6 +439,7 @@ export class RunsService {
       startedAt: startedAt.toISOString(),
       finishedAt: finishedAt.toISOString(),
       feedback: dto.feedback?.trim() || null,
+      ...(dto.effortRating != null ? { effortRating: dto.effortRating } : {}),
       distanceMeters: dto.distanceMeters,
       movingSeconds: dto.movingSeconds,
       elapsedSeconds: dto.elapsedSeconds,

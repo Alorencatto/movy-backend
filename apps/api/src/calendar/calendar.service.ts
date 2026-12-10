@@ -1,3 +1,5 @@
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/push.types';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode, UserRole, type WorkoutWeekday } from '@open-gym/domain';
 import type { InPersonClass, InPersonClassStatus, MediaStatus } from '@prisma/client';
@@ -67,6 +69,7 @@ type ClassWithParticipants = InPersonClass & {
 export class CalendarService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
     private readonly relationshipsService: RelationshipsService,
     private readonly mediaService: MediaService,
   ) {}
@@ -88,6 +91,7 @@ export class CalendarService {
       include: CLASS_INCLUDE,
     });
 
+    await this.notifyClass(created, NotificationType.CLASS_CREATED);
     return this.serializeClass(created);
   }
 
@@ -186,6 +190,15 @@ export class CalendarService {
       include: CLASS_INCLUDE,
     });
 
+    if (updated.status === 'CANCELLED' && existing.status !== 'CANCELLED') {
+      await this.notifyClass(updated, NotificationType.CLASS_CANCELLED);
+    } else if (updated.status === 'SCHEDULED' && (
+      updated.startsAt.getTime() !== existing.startsAt.getTime()
+      || updated.endsAt.getTime() !== existing.endsAt.getTime()
+      || updated.location !== existing.location || updated.studentId !== existing.studentId
+    )) {
+      await this.notifyClass(updated, NotificationType.CLASS_UPDATED);
+    }
     return this.serializeClass(updated);
   }
 
@@ -208,7 +221,22 @@ export class CalendarService {
       include: CLASS_INCLUDE,
     });
 
+    await this.notifyClass(updated, NotificationType.CLASS_CANCELLED);
     return this.serializeClass(updated);
+  }
+
+  private async notifyClass(item: ClassWithParticipants, type: NotificationType) {
+    const date = new Intl.DateTimeFormat('pt-BR', {
+      dateStyle: 'short', timeStyle: 'short', timeZone: await this.getTrainerTimezone(item.trainerId),
+    }).format(item.startsAt);
+    await this.notifications.enqueue(item.studentId, type, {
+      senderId: item.trainerId,
+      classId: item.id,
+      startsAt: item.startsAt.toISOString(),
+      message: type === NotificationType.CLASS_CANCELLED
+        ? `${item.trainer.name} cancelou a aula de ${date}`
+        : `Aula com ${item.trainer.name}, ${date}${item.location ? ` · ${item.location}` : ''}`,
+    }, `${type}:${item.id}:${item.updatedAt.toISOString()}`);
   }
 
   async getTrainerCalendar(trainerId: string, query: TrainerCalendarQueryDto) {

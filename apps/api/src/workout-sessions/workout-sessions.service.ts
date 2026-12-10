@@ -71,7 +71,7 @@ export class WorkoutSessionsService {
                 trainerLinks: {
                   some: {
                     studentId: userId,
-                    status: 'ACTIVE',
+                    status: { not: 'ENDED' },
                   },
                 },
               },
@@ -105,6 +105,10 @@ export class WorkoutSessionsService {
             authorId: true,
           },
         },
+        exercises: {
+          orderBy: { position: 'asc' },
+          select: { id: true, position: true, groupKey: true },
+        },
         _count: {
           select: {
             exercises: true,
@@ -128,6 +132,7 @@ export class WorkoutSessionsService {
         routineRevision: w.routine.revision,
         authorId: w.routine.authorId,
         exerciseCount: w._count.exercises,
+        exercises: w.exercises,
         segmentCount: w._count.segments,
       })),
       limit,
@@ -203,7 +208,7 @@ export class WorkoutSessionsService {
     }
 
     if (workout.routine.authorId !== userId) {
-      const linkActive = await this.relationshipsService.hasActiveLink(
+      const linkActive = await this.relationshipsService.hasOpenLink(
         workout.routine.authorId,
         userId,
       );
@@ -233,6 +238,7 @@ export class WorkoutSessionsService {
           exerciseId: we.exerciseId,
           position: we.position,
           restSeconds: we.restSeconds,
+          groupKey: we.groupKey,
           notes: we.notes,
           exercise: {
             id: we.exercise.id,
@@ -355,7 +361,7 @@ export class WorkoutSessionsService {
     }
 
     if (workout.routine.authorId !== userId) {
-      const activeLink = await this.relationshipsService.hasActiveLink(
+      const activeLink = await this.relationshipsService.hasOpenLink(
         workout.routine.authorId,
         userId,
       );
@@ -363,7 +369,7 @@ export class WorkoutSessionsService {
         throw new AppException(
           HttpStatus.FORBIDDEN,
           ErrorCode.LINK_REVOKED,
-          'Trainer-student link is no longer active. Keep local session data until resolved.',
+          'Trainer-student link has ended. Keep local session data until resolved.',
         );
       }
     }
@@ -417,6 +423,7 @@ export class WorkoutSessionsService {
             finishedAt,
             status: 'COMPLETED',
             feedback: dto.feedback?.trim() || null,
+            effortRating: dto.effortRating ?? null,
             avgHeartRate: dto.avgHeartRate ?? null,
             maxHeartRate: dto.maxHeartRate ?? null,
             calories: dto.calories ?? null,
@@ -463,11 +470,14 @@ export class WorkoutSessionsService {
           workout.routine.authorId,
           NotificationType.WORKOUT_SESSION_COMPLETED,
           {
+            senderId: userId,
             sessionId: saved.id,
             traineeId: userId,
             workoutName: saved.workoutNameSnapshot,
-            message: `${saved.workoutNameSnapshot} foi concluído.`,
+            title: `${saved.workoutNameSnapshot} concluído`,
+            message: `${Math.round((finishedAt.getTime() - startedAt.getTime()) / 60_000)} min · ${saved.exercises.reduce((total, exercise) => total + exercise.sets.length, 0)} séries${saved.effortRating ? ` · esforço ${saved.effortRating}/10` : ''}`,
           },
+          `strength-completed:${saved.id}`,
         );
       }
 
@@ -530,6 +540,7 @@ export class WorkoutSessionsService {
       dto.startedAt === undefined &&
       dto.finishedAt === undefined &&
       dto.feedback === undefined &&
+      dto.effortRating === undefined &&
       dto.avgHeartRate === undefined &&
       dto.maxHeartRate === undefined &&
       dto.calories === undefined
@@ -587,6 +598,7 @@ export class WorkoutSessionsService {
         startedAt,
         finishedAt,
         ...(dto.feedback !== undefined ? { feedback: dto.feedback?.trim() || null } : {}),
+        ...(dto.effortRating !== undefined ? { effortRating: dto.effortRating } : {}),
         ...(dto.avgHeartRate !== undefined ? { avgHeartRate: dto.avgHeartRate } : {}),
         ...(dto.maxHeartRate !== undefined ? { maxHeartRate: dto.maxHeartRate } : {}),
         ...(dto.calories !== undefined ? { calories: dto.calories } : {}),
@@ -599,7 +611,7 @@ export class WorkoutSessionsService {
   }
 
   async listStudentSessions(trainerId: string, studentId: string, query: CursorPaginationQueryDto) {
-    await this.relationshipsService.assertActiveLink(trainerId, studentId);
+    await this.relationshipsService.assertOpenLink(trainerId, studentId);
     return this.listSessionsForTrainee(studentId, query);
   }
 
@@ -734,6 +746,7 @@ export class WorkoutSessionsService {
       startedAt: startedAt.toISOString(),
       finishedAt: finishedAt.toISOString(),
       feedback: dto.feedback?.trim() || null,
+      ...(dto.effortRating != null ? { effortRating: dto.effortRating } : {}),
       avgHeartRate: dto.avgHeartRate ?? null,
       maxHeartRate: dto.maxHeartRate ?? null,
       calories: dto.calories ?? null,
@@ -775,6 +788,7 @@ export class WorkoutSessionsService {
       finishedAt: session.finishedAt.toISOString(),
       status: session.status,
       feedback: session.feedback,
+      effortRating: session.effortRating,
       avgHeartRate: session.avgHeartRate,
       maxHeartRate: session.maxHeartRate,
       calories: session.calories,

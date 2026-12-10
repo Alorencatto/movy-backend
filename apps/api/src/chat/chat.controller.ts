@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -18,6 +19,10 @@ import { type AuthUser, CurrentUser, Roles } from '../common/auth/decorators';
 import { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
 import { ChatService } from './chat.service';
 import {
+  ChatMessageDto,
+  ChatMessagesPageDto,
+  ChatThreadsResponseDto,
+  DeleteChatMessageDto,
   ReportChatMessageDto,
   ReportChatMessageResponseDto,
   SendChatMessageDto,
@@ -31,14 +36,14 @@ export class ChatController {
 
   @Get('me/chat/threads')
   @ApiOperation({ summary: 'List chat threads for the authenticated user' })
-  @ApiResponse({ status: 200, description: 'Chat threads' })
+  @ApiResponse({ status: 200, description: 'Chat threads', type: ChatThreadsResponseDto })
   listThreads(@CurrentUser() user: AuthUser) {
     return this.chatService.listMyThreads(user.id);
   }
 
   @Post('students/:id/chat/thread')
   @Roles(UserRole.PERSONAL)
-  @ApiOperation({ summary: 'Open or get chat thread for an active student link' })
+  @ApiOperation({ summary: 'Open or get chat thread for an active or paused student link' })
   @ApiResponse({ status: 201, description: 'Chat thread ready' })
   openStudentThread(
     @CurrentUser() user: AuthUser,
@@ -49,7 +54,7 @@ export class ChatController {
 
   @Post('me/trainers/:id/chat/thread')
   @Roles(UserRole.TRAINEE)
-  @ApiOperation({ summary: 'Open or get chat thread with an active trainer' })
+  @ApiOperation({ summary: 'Open or get chat thread with a linked trainer' })
   @ApiResponse({ status: 201, description: 'Chat thread ready' })
   openTrainerThread(
     @CurrentUser() user: AuthUser,
@@ -60,7 +65,7 @@ export class ChatController {
 
   @Get('chat/threads/:id/messages')
   @ApiOperation({ summary: 'List messages in a chat thread' })
-  @ApiResponse({ status: 200, description: 'Paginated messages' })
+  @ApiResponse({ status: 200, description: 'Paginated messages', type: ChatMessagesPageDto })
   listMessages(
     @CurrentUser() user: AuthUser,
     @Param('id', new ParseUUIDPipe()) threadId: string,
@@ -72,7 +77,7 @@ export class ChatController {
   @Post('chat/threads/:id/messages')
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @ApiOperation({ summary: 'Send a chat message' })
-  @ApiResponse({ status: 201, description: 'Message created' })
+  @ApiResponse({ status: 201, description: 'Message created', type: ChatMessageDto })
   sendMessage(
     @CurrentUser() user: AuthUser,
     @Param('id', new ParseUUIDPipe()) threadId: string,
@@ -81,14 +86,24 @@ export class ChatController {
     return this.chatService.sendMessage(user.id, threadId, dto);
   }
 
+  @Delete('chat/threads/:threadId/messages/:messageId')
+  @ApiOperation({ summary: 'Delete your message and its attachments within 24 hours' })
+  @ApiResponse({ status: 200, type: DeleteChatMessageDto })
+  @ApiResponse({ status: 403, description: 'Deletion window expired' })
+  @ApiResponse({ status: 404, description: 'Message not found or not yours' })
+  deleteMessage(
+    @CurrentUser() user: AuthUser,
+    @Param('threadId', new ParseUUIDPipe()) threadId: string,
+    @Param('messageId', new ParseUUIDPipe()) messageId: string,
+  ) {
+    return this.chatService.deleteMessage(user.id, threadId, messageId);
+  }
+
   @Post('chat/threads/:id/read')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Mark unread messages from the other participant as read' })
   @ApiResponse({ status: 200, description: 'Messages marked as read' })
-  markRead(
-    @CurrentUser() user: AuthUser,
-    @Param('id', new ParseUUIDPipe()) threadId: string,
-  ) {
+  markRead(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) threadId: string) {
     return this.chatService.markThreadRead(user.id, threadId);
   }
 

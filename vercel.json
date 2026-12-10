@@ -6,7 +6,7 @@
   "functions": {
     "api/index.ts": {
       "maxDuration": 60,
-      "includeFiles": "{apps/api/prisma/**,apps/api/node_modules/.prisma/**,node_modules/.pnpm/@prisma+client@*/node_modules/.prisma/**}"
+      "includeFiles": "{apps/api/prisma/**,apps/api/node_modules/.prisma/**,node_modules/.pnpm/@prisma+client@*/node_modules/.prisma/**,node_modules/.pnpm/mediainfo.js@*/node_modules/mediainfo.js/dist/MediaInfoModule.wasm}"
     }
   }
 }

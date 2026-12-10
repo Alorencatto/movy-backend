@@ -34,6 +34,20 @@ export class PublicPlannedSetResponseDto {
   restSeconds!: number | null;
 }
 
+export class PublicExerciseMediaDto {
+  @ApiProperty({ enum: ['IMAGE', 'VIDEO'] })
+  kind!: 'IMAGE' | 'VIDEO';
+
+  @ApiProperty()
+  url!: string;
+
+  @ApiProperty({ type: String, nullable: true })
+  thumbnailUrl!: string | null;
+
+  @ApiProperty({ format: 'date-time' })
+  expiresAt!: string;
+}
+
 export class PublicExerciseResponseDto {
   @ApiProperty()
   name!: string;
@@ -49,6 +63,12 @@ export class PublicExerciseResponseDto {
 
   @ApiPropertyOptional({ nullable: true })
   restSeconds!: number | null;
+
+  @ApiProperty({ type: String, nullable: true, maxLength: 16 })
+  groupKey!: string | null;
+
+  @ApiProperty({ type: [PublicExerciseMediaDto] })
+  media!: PublicExerciseMediaDto[];
 
   @ApiPropertyOptional({ nullable: true })
   notes!: string | null;

@@ -2,6 +2,7 @@ import { HttpStatus, Inject, Injectable, Logger, StreamableFile } from '@nestjs/
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { ErrorCode } from '@open-gym/domain';
+import { type Prisma } from '@prisma/client';
 import { handleUpload, type HandleUploadBody } from '@vercel/blob/client';
 import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
@@ -10,6 +11,12 @@ import { AppException } from '../common/errors/app.exception';
 import type { EnvConfig } from '../config/env.schema';
 import { PrismaService } from '../database/prisma.service';
 import type { CreateBlobUploadSessionDto, UploadMediaMetadataDto } from './dto/media.dto';
+import {
+  chatContentTypes,
+  chatUploadLimit,
+  inspectChatMedia,
+  isChatContentType,
+} from './chat-media.util';
 import { parseBytesRange } from './media-range.util';
 import { signMediaAccess, verifyMediaAccessSignature } from './media-signed-url.util';
 import { STORAGE_PROVIDER, type StorageProvider } from './storage/storage-provider.interface';
@@ -28,30 +35,22 @@ export interface AvatarView {
 }
 
 interface BlobUploadTokenPayload {
+  purpose?: 'EXERCISE' | 'CHAT';
   userId: string;
   source: string;
   license: string;
   attribution: string | null;
 }
 
-const ALLOWED_CLIENT_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.mp4']);
+const ALLOWED_CLIENT_EXTENSIONS = new Set([
+  '.jpeg',
+  ...Object.values(chatContentTypes).map((ext) => '.' + ext),
+]);
 const SAFE_STORAGE_KEY_RE =
-  /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(jpg|png|webp|mp4)$/;
-const CONTENT_TYPE_TO_EXTENSION: Record<
-  CreateBlobUploadSessionDto['contentType'],
-  DetectedFileType['extension']
-> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'video/mp4': 'mp4',
-};
-const EXTENSION_TO_CONTENT_TYPE: Record<DetectedFileType['extension'], string> = {
-  jpg: 'image/jpeg',
-  png: 'image/png',
-  webp: 'image/webp',
-  mp4: 'video/mp4',
-};
+  /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(jpg|png|webp|mp4|heic|mov|m4a|aac|mp3)$/;
+const EXTENSION_TO_CONTENT_TYPE = Object.fromEntries(
+  Object.entries(chatContentTypes).map(([mime, extension]) => [extension, mime]),
+);
 
 @Injectable()
 export class MediaService {
@@ -89,9 +88,9 @@ export class MediaService {
     }
 
     const mediaId = randomUUID();
-    const extension = CONTENT_TYPE_TO_EXTENSION[dto.contentType];
+    const extension = chatContentTypes[dto.contentType];
     const pathname = `${mediaId}.${extension}`;
-    const maximumSizeInBytes = extension === 'mp4' ? this.videoMaxBytes : this.maxBytes;
+    const maximumSizeInBytes = this.uploadLimit(dto.contentType, dto.purpose === 'CHAT');
 
     return {
       mediaId,
@@ -102,6 +101,7 @@ export class MediaService {
       access: 'private' as const,
       clientPayload: JSON.stringify({
         mediaId,
+        purpose: dto.purpose,
         source: dto.source?.trim() || 'user_upload',
         license: dto.license?.trim() || 'proprietary',
         attribution: dto.attribution?.trim() || null,
@@ -139,13 +139,15 @@ export class MediaService {
         token,
         onBeforeGenerateToken: async (pathname, clientPayload) => {
           if (!SAFE_STORAGE_KEY_RE.test(pathname)) {
-            throw new Error('Invalid pathname. Use the pathname from POST /v1/media/upload-session.');
+            throw new Error(
+              'Invalid pathname. Use the pathname from POST /v1/media/upload-session.',
+            );
           }
 
           const ownerId = await this.resolveUploadOwnerId(input.authorizationHeader);
           const extension = pathname.split('.').pop() as DetectedFileType['extension'];
           const contentType = EXTENSION_TO_CONTENT_TYPE[extension];
-          const maximumSizeInBytes = extension === 'mp4' ? this.videoMaxBytes : this.maxBytes;
+          let purpose: 'CHAT' | 'EXERCISE' = 'EXERCISE';
 
           let source = 'user_upload';
           let license = 'proprietary';
@@ -157,7 +159,9 @@ export class MediaService {
                 license?: string;
                 attribution?: string | null;
                 ownerId?: string;
+                purpose?: string;
               };
+              purpose = parsed.purpose === 'CHAT' ? 'CHAT' : 'EXERCISE';
               source = parsed.source?.trim() || source;
               license = parsed.license?.trim() || license;
               attribution = parsed.attribution?.trim() || null;
@@ -175,11 +179,12 @@ export class MediaService {
           return {
             access: 'private',
             allowedContentTypes: [contentType],
-            maximumSizeInBytes,
+            maximumSizeInBytes: this.uploadLimit(contentType, purpose === 'CHAT'),
             addRandomSuffix: false,
             allowOverwrite: false,
             tokenPayload: JSON.stringify({
               userId: ownerId,
+              purpose,
               source,
               license,
               attribution,
@@ -218,7 +223,13 @@ export class MediaService {
     }
 
     this.validateOriginalFilename(file.originalname);
-    const detected = this.detectFileTypeByMagicBytes(file.buffer);
+    const isChat = metadata.purpose === 'CHAT' && !options?.imagesOnly;
+    const declaredType = file.mimetype.toLowerCase().trim();
+    const detected = isChat
+      ? isChatContentType(declaredType)
+        ? { mimeType: declaredType, extension: chatContentTypes[declaredType] }
+        : null
+      : this.detectFileTypeByMagicBytes(file.buffer);
     if (!detected) {
       throw new AppException(
         HttpStatus.BAD_REQUEST,
@@ -234,7 +245,7 @@ export class MediaService {
       );
     }
 
-    const limit = detected.extension === 'mp4' ? this.videoMaxBytes : this.maxBytes;
+    const limit = this.uploadLimit(detected.mimeType, isChat);
     if (file.buffer.length > limit) {
       throw new AppException(
         HttpStatus.PAYLOAD_TOO_LARGE,
@@ -243,29 +254,41 @@ export class MediaService {
       );
     }
 
+    const dimensions =
+      isChat && isChatContentType(detected.mimeType)
+        ? await inspectChatMedia(detected.mimeType, file.buffer)
+        : {};
     const storageKey = `${randomUUID()}.${detected.extension}`;
     await this.storage.save(storageKey, file.buffer);
 
     try {
-      const asset = await this.prisma.mediaAsset.create({
-        data: {
-          storageKey,
-          mimeType: detected.mimeType,
-          byteSize: file.buffer.length,
-          ownerId,
-          source: metadata.source?.trim() || 'user_upload',
-          license: metadata.license?.trim() || 'proprietary',
-          attribution: metadata.attribution?.trim() || null,
-        },
-        select: {
-          id: true,
-          mimeType: true,
-          byteSize: true,
-          source: true,
-          license: true,
-          attribution: true,
-          createdAt: true,
-        },
+      const asset = await this.prisma.$transaction(async (tx) => {
+        await this.assertActiveUploadOwner(tx, ownerId);
+        return tx.mediaAsset.create({
+          data: {
+            storageKey,
+            mimeType: detected.mimeType,
+            purpose: isChat ? 'CHAT' : 'EXERCISE',
+            ...dimensions,
+            byteSize: file.buffer.length,
+            ownerId,
+            source: metadata.source?.trim() || 'user_upload',
+            license: metadata.license?.trim() || 'proprietary',
+            attribution: metadata.attribution?.trim() || null,
+          },
+          select: {
+            id: true,
+            mimeType: true,
+            byteSize: true,
+            source: true,
+            license: true,
+            attribution: true,
+            durationSeconds: true,
+            width: true,
+            height: true,
+            createdAt: true,
+          },
+        });
       });
 
       return {
@@ -281,7 +304,12 @@ export class MediaService {
 
   async createSignedUrl(mediaId: string, requesterId: string) {
     const asset = await this.findActiveMediaOrThrow(mediaId);
-    const authorized = await this.canUserReadMedia(asset.id, asset.ownerId, requesterId);
+    const authorized = await this.canUserReadMedia(
+      asset.id,
+      asset.ownerId,
+      requesterId,
+      asset.purpose,
+    );
     if (!authorized) {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Media not found.');
     }
@@ -305,7 +333,10 @@ export class MediaService {
     };
   }
 
-  async assertOwnedActiveImage(mediaId: string, ownerId: string): Promise<{
+  async assertOwnedActiveImage(
+    mediaId: string,
+    ownerId: string,
+  ): Promise<{
     id: string;
     mimeType: string;
   }> {
@@ -314,6 +345,7 @@ export class MediaService {
         id: mediaId,
         ownerId,
         status: 'ACTIVE',
+        purpose: 'EXERCISE',
       },
       select: { id: true, mimeType: true },
     });
@@ -330,12 +362,32 @@ export class MediaService {
     return asset;
   }
 
-  private buildSignedAccess(mediaId: string): {
+  buildPublicExerciseMediaView(
+    media: { id: string; mimeType: string },
+    linkExpiresAt: Date | null,
+  ) {
+    const signed = this.buildSignedAccess(media.id, linkExpiresAt, 4 * 60 * 60);
+    return {
+      kind: media.mimeType.startsWith('video/') ? ('VIDEO' as const) : ('IMAGE' as const),
+      url: signed.url,
+      thumbnailUrl: null,
+      expiresAt: signed.expiresAt,
+    };
+  }
+
+  buildSignedAccess(
+    mediaId: string,
+    limit: Date | null = null,
+    ttlSeconds = this.signedUrlTtlSeconds,
+  ): {
     path: string;
     url: string;
     expiresAt: string;
   } {
-    const expiresAtUnix = Math.floor(Date.now() / 1000) + this.signedUrlTtlSeconds;
+    const expiresAtUnix = Math.min(
+      Math.floor(Date.now() / 1000) + ttlSeconds,
+      limit ? Math.floor(limit.getTime() / 1000) : Infinity,
+    );
     const signature = signMediaAccess(mediaId, expiresAtUnix, this.signingSecret);
     const pathWithQuery = `/v1/public/media/${mediaId}?exp=${expiresAtUnix}&sig=${signature}`;
     const base = this.publicApiBaseUrl?.replace(/\/+$/, '');
@@ -354,11 +406,17 @@ export class MediaService {
   ): Promise<{
     stream: StreamableFile;
     mimeType: string;
+    purpose: 'EXERCISE' | 'CHAT';
     byteSize: number;
     range: { start: number; end: number; length: number } | null;
   }> {
     const asset = await this.findActiveMediaOrThrow(mediaId);
-    const authorized = await this.canUserReadMedia(asset.id, asset.ownerId, requesterId);
+    const authorized = await this.canUserReadMedia(
+      asset.id,
+      asset.ownerId,
+      requesterId,
+      asset.purpose,
+    );
     if (!authorized) {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Media not found.');
     }
@@ -374,6 +432,7 @@ export class MediaService {
   ): Promise<{
     stream: StreamableFile;
     mimeType: string;
+    purpose: 'EXERCISE' | 'CHAT';
     byteSize: number;
     range: { start: number; end: number; length: number } | null;
   }> {
@@ -387,7 +446,7 @@ export class MediaService {
 
   async listOwnedMedia(ownerId: string) {
     const items = await this.prisma.mediaAsset.findMany({
-      where: { ownerId, status: 'ACTIVE' },
+      where: { ownerId, status: 'ACTIVE', purpose: 'EXERCISE' },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       select: {
         id: true,
@@ -413,7 +472,7 @@ export class MediaService {
 
   async softDeleteOwnedMedia(ownerId: string, mediaId: string) {
     const asset = await this.prisma.mediaAsset.findFirst({
-      where: { id: mediaId, ownerId },
+      where: { id: mediaId, ownerId, purpose: 'EXERCISE' },
       select: { id: true, status: true, storageKey: true },
     });
     if (!asset) {
@@ -432,9 +491,13 @@ export class MediaService {
     return { deleted: true };
   }
 
-  async deleteStorageObjects(storageKeys: string[]): Promise<void> {
+  async deleteStorageObjects(storageKeys: string[], options?: { strict?: boolean }): Promise<void> {
     await Promise.all(
-      storageKeys.map((key) => this.storage.delete(key).catch(() => undefined)),
+      storageKeys.map((key) =>
+        options?.strict
+          ? this.storage.delete(key)
+          : this.storage.delete(key).catch(() => undefined),
+      ),
     );
   }
 
@@ -450,6 +513,7 @@ export class MediaService {
         mimeType: true,
         byteSize: true,
         ownerId: true,
+        purpose: true,
       },
     });
 
@@ -465,11 +529,13 @@ export class MediaService {
       storageKey: string;
       mimeType: string;
       byteSize: number;
+      purpose: 'EXERCISE' | 'CHAT';
     },
     rangeHeader?: string,
   ): Promise<{
     stream: StreamableFile;
     mimeType: string;
+    purpose: 'EXERCISE' | 'CHAT';
     byteSize: number;
     range: { start: number; end: number; length: number } | null;
   }> {
@@ -481,6 +547,7 @@ export class MediaService {
     return {
       stream: new StreamableFile(readable),
       mimeType: asset.mimeType,
+      purpose: asset.purpose,
       byteSize: asset.byteSize,
       range,
     };
@@ -490,7 +557,24 @@ export class MediaService {
     mediaId: string,
     ownerId: string | null,
     requesterId: string,
+    purpose: 'EXERCISE' | 'CHAT',
   ): Promise<boolean> {
+    if (purpose === 'CHAT') {
+      if (ownerId === requesterId) return true;
+      return Boolean(
+        await this.prisma.chatAttachment.findFirst({
+          where: {
+            mediaId,
+            message: {
+              deletedAt: null,
+              thread: { OR: [{ studentId: requesterId }, { trainerId: requesterId }] },
+            },
+          },
+          select: { id: true },
+        }),
+      );
+    }
+
     // Global library media or owned media
     if (ownerId === null || ownerId === requesterId) {
       return true;
@@ -520,17 +604,17 @@ export class MediaService {
       return true;
     }
 
-    // Student actively linked to the media owner can read media attached to their assigned routines
-    const activeLink = await this.prisma.trainerStudentLink.findFirst({
+    // Student with an open link to the media owner can read media attached to their assigned routines
+    const openLink = await this.prisma.trainerStudentLink.findFirst({
       where: {
         trainerId: ownerId,
         studentId: requesterId,
-        status: 'ACTIVE',
+        status: { not: 'ENDED' },
       },
       select: { id: true },
     });
 
-    if (!activeLink) {
+    if (!openLink) {
       return false;
     }
 
@@ -586,7 +670,7 @@ export class MediaService {
     }
 
     const extension = blob.pathname.split('.').pop() as DetectedFileType['extension'];
-    const mimeType = blob.contentType || EXTENSION_TO_CONTENT_TYPE[extension];
+    const mimeType = EXTENSION_TO_CONTENT_TYPE[extension];
     const existing = await this.prisma.mediaAsset.findFirst({
       where: { storageKey: blob.pathname },
       select: { id: true },
@@ -601,18 +685,74 @@ export class MediaService {
         ? stem
         : undefined;
 
-    await this.prisma.mediaAsset.create({
-      data: {
-        ...(deterministicId ? { id: deterministicId } : {}),
-        storageKey: blob.pathname,
-        mimeType,
-        byteSize: blob.size ?? 0,
-        ownerId: meta.userId,
-        source: meta.source || 'user_upload',
-        license: meta.license || 'proprietary',
-        attribution: meta.attribution,
-      },
+    const isChat = meta.purpose === 'CHAT';
+    let byteSize = blob.size ?? 0;
+    let dimensions = {};
+    if (isChat && isChatContentType(mimeType)) {
+      const stream = await this.storage.readStream(blob.pathname);
+      try {
+        const chunks: Buffer[] = [];
+        byteSize = 0;
+        for await (const data of stream) {
+          const chunk = Buffer.from(data);
+          byteSize += chunk.length;
+          if (byteSize > chatUploadLimit(mimeType)) {
+            throw new Error('Chat media exceeds the allowed size.');
+          }
+          chunks.push(chunk);
+        }
+        dimensions = await inspectChatMedia(mimeType, Buffer.concat(chunks, byteSize));
+      } catch (error) {
+        await this.storage.delete(blob.pathname);
+        throw error;
+      }
+    }
+
+    const persisted = await this.prisma.$transaction(async (tx) => {
+      const users = await this.findActiveUploadOwner(tx, meta.userId);
+      if (!users.length) return false;
+      await tx.mediaAsset.upsert({
+        where: { storageKey: blob.pathname },
+        update: {},
+        create: {
+          ...(deterministicId ? { id: deterministicId } : {}),
+          storageKey: blob.pathname,
+          mimeType,
+          byteSize,
+          purpose: isChat ? 'CHAT' : 'EXERCISE',
+          ...dimensions,
+          ownerId: meta.userId,
+          source: meta.source || 'user_upload',
+          license: meta.license || 'proprietary',
+          attribution: meta.attribution,
+        },
+      });
+      return true;
     });
+    if (!persisted) await this.storage.delete(blob.pathname);
+  }
+
+  private findActiveUploadOwner(tx: Prisma.TransactionClient, ownerId: string) {
+    return tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM users WHERE id = ${ownerId}::uuid AND status = 'ACTIVE' FOR SHARE
+    `;
+  }
+
+  private async assertActiveUploadOwner(tx: Prisma.TransactionClient, ownerId: string) {
+    if (!(await this.findActiveUploadOwner(tx, ownerId)).length) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Upload owner not found.');
+    }
+  }
+
+  private uploadLimit(contentType: string, isChat: boolean): number {
+    if (isChat) return chatUploadLimit(contentType);
+    if (contentType === 'video/mp4') return this.videoMaxBytes;
+    if (['image/jpeg', 'image/png', 'image/webp'].includes(contentType)) return this.maxBytes;
+    throw new AppException(
+      HttpStatus.BAD_REQUEST,
+      ErrorCode.VALIDATION_ERROR,
+      'Unsupported exercise media type.',
+    );
   }
 
   private async resolveUploadOwnerId(authorizationHeader?: string): Promise<string> {

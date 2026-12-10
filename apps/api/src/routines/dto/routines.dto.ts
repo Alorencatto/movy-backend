@@ -1,3 +1,4 @@
+import { CursorPaginationQueryDto } from '../../common/pagination/pagination-query.dto';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   PlannedSetType,
@@ -12,6 +13,7 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
@@ -106,6 +108,17 @@ export class WorkoutExerciseInputDto {
   @Min(0)
   @Max(3600)
   restSeconds?: number | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    maxLength: 16,
+    nullable: true,
+    description: 'Consecutive exercises with the same key form a group. Rest follows the last exercise.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  groupKey?: string | null;
 
   @ApiPropertyOptional({ example: 'Controlar a fase excêntrica.' })
   @IsOptional()
@@ -333,4 +346,30 @@ export class ApplyRoutineTemplateDto {
   @MinLength(2)
   @MaxLength(150)
   name?: string;
+}
+
+const routineStatuses = ['DRAFT', 'ACTIVE', 'ARCHIVED'] as const;
+
+export class ListRoutinesQueryDto extends CursorPaginationQueryDto {
+  @ApiPropertyOptional({ enum: routineStatuses })
+  @IsOptional()
+  @IsIn(routineStatuses)
+  status?: (typeof routineStatuses)[number];
+}
+
+export class RoutineStatusResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ enum: routineStatuses })
+  status!: (typeof routineStatuses)[number];
+
+  @ApiProperty({ enum: ['ASSIGNED', 'TEMPLATE'] })
+  kind!: 'ASSIGNED' | 'TEMPLATE';
+
+  @ApiProperty()
+  revision!: number;
+
+  @ApiProperty({ format: 'date-time' })
+  updatedAt!: string;
 }
