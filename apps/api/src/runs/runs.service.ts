@@ -62,7 +62,7 @@ export class RunsService {
     }
 
     let routineId: string | null = null;
-    let workoutId: string | null = dto.workoutId ?? null;
+    const workoutId: string | null = dto.workoutId ?? null;
     let routineRevision: number | null = dto.routineRevision ?? null;
 
     if (workoutId) {
@@ -121,6 +121,8 @@ export class RunsService {
             maxHeartRate: dto.maxHeartRate ?? null,
             elevationGainM: dto.elevationGainM ?? null,
             calories: dto.calories ?? null,
+            routePolyline: dto.route?.polyline ?? null,
+            routeTrimmedMeters: dto.route ? (dto.route.trimmedMeters ?? null) : null,
             segments: {
               create: (dto.segments ?? []).map((s) => ({
                 id: s.id,
@@ -169,8 +171,23 @@ export class RunsService {
       where: { id: sessionId, traineeId: userId, modality: 'RUNNING' },
       include: RUN_INCLUDE,
     });
-    if (!row || !row.runData) {
+    if (!row || (!row.runData && !row.runDataRemovedAt)) {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Run session not found.');
+    }
+    return this.serialize(row);
+  }
+
+  async getStudentRunSession(trainerId: string, studentId: string, sessionId: string) {
+    await this.relationshipsService.assertActiveLink(trainerId, studentId);
+    const row = await this.prisma.workoutSession.findFirst({
+      where: { id: sessionId, traineeId: studentId, modality: 'RUNNING' },
+      include: RUN_INCLUDE,
+    });
+    if (!row || (!row.runData && !row.runDataRemovedAt)) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Run session not found.');
+    }
+    if (row.runData?.source === 'STRAVA') {
+      return this.serialize({ ...row, runData: null });
     }
     return this.serialize(row);
   }
@@ -299,7 +316,10 @@ export class RunsService {
   }
 
   serialize(session: RunSessionRow) {
-    const run = session.runData;
+    const run =
+      session.runDataRemovedAt || !session.runData || session.runData.dataRemovedAt
+        ? null
+        : session.runData;
     return {
       id: session.id,
       traineeId: session.traineeId,
@@ -328,6 +348,7 @@ export class RunsService {
             maxHeartRate: run.maxHeartRate,
             elevationGainM: run.elevationGainM,
             calories: run.calories,
+            route: run.routePolyline ? { polyline: run.routePolyline } : null,
             segments: run.segments.map((s) => ({
               id: s.id,
               position: s.position,
@@ -404,6 +425,12 @@ export class RunsService {
       maxHeartRate: dto.maxHeartRate ?? null,
       elevationGainM: dto.elevationGainM ?? null,
       calories: dto.calories ?? null,
+      route: dto.route
+        ? {
+            polyline: dto.route.polyline,
+            trimmedMeters: dto.route.trimmedMeters ?? null,
+          }
+        : null,
       segments: (dto.segments ?? [])
         .slice()
         .sort((a, b) => a.position - b.position)

@@ -73,6 +73,29 @@ export class SubmitRunSegmentDto {
   elevationGainM?: number | null;
 }
 
+export class SubmitRunRouteDto {
+  @ApiProperty({
+    description: 'Google encoded polyline (precision 5)',
+    example: '_p~iF~ps|U_ulLnnqC_mqNvxq`@',
+  })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(200000)
+  polyline!: string;
+
+  @ApiPropertyOptional({
+    description: 'Meters trimmed from start/end on client for privacy',
+    example: 200,
+    minimum: 0,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(50000)
+  trimmedMeters?: number | null;
+}
+
 export class SubmitRunSessionDto {
   @ApiProperty({ format: 'uuid', description: 'Client-generated UUID for idempotent submission' })
   @IsUUID()
@@ -169,4 +192,10 @@ export class SubmitRunSessionDto {
   @ValidateNested({ each: true })
   @Type(() => SubmitRunSegmentDto)
   segments?: SubmitRunSegmentDto[];
+
+  @ApiPropertyOptional({ type: SubmitRunRouteDto, nullable: true })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SubmitRunRouteDto)
+  route?: SubmitRunRouteDto | null;
 }

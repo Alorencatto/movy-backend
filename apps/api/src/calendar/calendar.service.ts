@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { ErrorCode, type WorkoutWeekday } from '@open-gym/domain';
+import { ErrorCode, UserRole, type WorkoutWeekday } from '@open-gym/domain';
 import type { InPersonClass, InPersonClassStatus, MediaStatus } from '@prisma/client';
+import type { AuthUser } from '../common/auth/decorators';
 import { AppException } from '../common/errors/app.exception';
 import { buildPaginatedResponse, decodeCursor } from '../common/pagination/cursor';
 import { PrismaService } from '../database/prisma.service';
@@ -33,17 +34,33 @@ const avatarMediaSelect = {
 
 type AvatarMediaRow = { id: string; mimeType: string; status: MediaStatus } | null;
 
+export type CalendarItemScope = 'PERSONAL' | 'TRAINEE';
+
+const classParticipantSelect = {
+  id: true,
+  name: true,
+  avatarMedia: { select: avatarMediaSelect },
+} as const;
+
+const CLASS_INCLUDE = {
+  student: { select: classParticipantSelect },
+  trainer: { select: classParticipantSelect },
+} as const;
+
 interface ClassCursor {
   startsAt: string;
   id: string;
 }
 
-type ClassWithStudent = InPersonClass & {
-  student: {
-    id: string;
-    name: string;
-    avatarMedia: AvatarMediaRow;
-  };
+type ParticipantRow = {
+  id: string;
+  name: string;
+  avatarMedia: AvatarMediaRow;
+};
+
+type ClassWithParticipants = InPersonClass & {
+  student: ParticipantRow;
+  trainer: ParticipantRow;
 };
 
 @Injectable()
@@ -68,15 +85,7 @@ export class CalendarService {
         location: dto.location?.trim() || null,
         notes: dto.notes?.trim() || null,
       },
-      include: {
-        student: {
-          select: {
-            id: true,
-            name: true,
-            avatarMedia: { select: avatarMediaSelect },
-          },
-        },
-      },
+      include: CLASS_INCLUDE,
     });
 
     return this.serializeClass(created);
@@ -107,15 +116,7 @@ export class CalendarService {
       },
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
       take: limit + 1,
-      include: {
-        student: {
-          select: {
-            id: true,
-            name: true,
-            avatarMedia: { select: avatarMediaSelect },
-          },
-        },
-      },
+      include: CLASS_INCLUDE,
     });
 
     return buildPaginatedResponse(
@@ -128,15 +129,7 @@ export class CalendarService {
   async getInPersonClass(trainerId: string, classId: string) {
     const row = await this.prisma.inPersonClass.findFirst({
       where: { id: classId, trainerId },
-      include: {
-        student: {
-          select: {
-            id: true,
-            name: true,
-            avatarMedia: { select: avatarMediaSelect },
-          },
-        },
-      },
+      include: CLASS_INCLUDE,
     });
     if (!row) {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'In-person class not found.');
@@ -190,15 +183,7 @@ export class CalendarService {
         ...(dto.location !== undefined ? { location: dto.location?.trim() || null } : {}),
         ...(dto.notes !== undefined ? { notes: dto.notes?.trim() || null } : {}),
       },
-      include: {
-        student: {
-          select: {
-            id: true,
-            name: true,
-            avatarMedia: { select: avatarMediaSelect },
-          },
-        },
-      },
+      include: CLASS_INCLUDE,
     });
 
     return this.serializeClass(updated);
@@ -207,15 +192,7 @@ export class CalendarService {
   async cancelInPersonClass(trainerId: string, classId: string) {
     const existing = await this.prisma.inPersonClass.findFirst({
       where: { id: classId, trainerId },
-      include: {
-        student: {
-          select: {
-            id: true,
-            name: true,
-            avatarMedia: { select: avatarMediaSelect },
-          },
-        },
-      },
+      include: CLASS_INCLUDE,
     });
     if (!existing) {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'In-person class not found.');
@@ -228,21 +205,17 @@ export class CalendarService {
     const updated = await this.prisma.inPersonClass.update({
       where: { id: existing.id },
       data: { status: 'CANCELLED' },
-      include: {
-        student: {
-          select: {
-            id: true,
-            name: true,
-            avatarMedia: { select: avatarMediaSelect },
-          },
-        },
-      },
+      include: CLASS_INCLUDE,
     });
 
     return this.serializeClass(updated);
   }
 
   async getTrainerCalendar(trainerId: string, query: TrainerCalendarQueryDto) {
+    return this.getCalendar({ id: trainerId, roles: [UserRole.PERSONAL] }, query);
+  }
+
+  async getCalendar(user: AuthUser, query: TrainerCalendarQueryDto) {
     let fromYmd: string;
     let toYmd: string;
     try {
@@ -255,7 +228,45 @@ export class CalendarService {
       this.throwRangeError(error);
     }
 
-    const timezone = await this.getTrainerTimezone(trainerId);
+    const isPersonal = user.roles.includes(UserRole.PERSONAL);
+    const isTrainee = user.roles.includes(UserRole.TRAINEE);
+
+    const [selfUser, activeStudentLinks, activeTrainerLinks] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: user.id },
+        select: {
+          id: true,
+          name: true,
+          timezone: true,
+          avatarMedia: { select: avatarMediaSelect },
+        },
+      }),
+      isPersonal
+        ? this.prisma.trainerStudentLink.findMany({
+            where: { trainerId: user.id, status: 'ACTIVE' },
+            select: {
+              studentId: true,
+              student: { select: classParticipantSelect },
+            },
+          })
+        : Promise.resolve([]),
+      isTrainee
+        ? this.prisma.trainerStudentLink.findMany({
+            where: { studentId: user.id, status: 'ACTIVE' },
+            orderBy: { createdAt: 'asc' },
+            select: {
+              trainerId: true,
+              trainer: { select: { timezone: true } },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const timezone =
+      selfUser?.timezone?.trim() ||
+      activeTrainerLinks.find((l) => l.trainer.timezone?.trim())?.trainer.timezone ||
+      DEFAULT_TZ;
+
     const { rangeStart, rangeEndExclusive } = rangeBoundsUtc(fromYmd, toYmd, timezone);
     const days = eachYmdInclusive(fromYmd, toYmd);
     const weekdayByDate = new Map<string, WorkoutWeekday>();
@@ -264,84 +275,113 @@ export class CalendarService {
     }
     const weekdaysInRange = new Set(weekdayByDate.values());
 
-    const activeLinks = await this.prisma.trainerStudentLink.findMany({
-      where: { trainerId, status: 'ACTIVE' },
-      select: {
-        studentId: true,
-        student: {
-          select: {
-            id: true,
-            name: true,
-            avatarMedia: { select: avatarMediaSelect },
+    const studentIds = activeStudentLinks.map((l) => l.studentId);
+    const studentById = new Map<string, ParticipantRow>(
+      activeStudentLinks.map((l) => [l.studentId, l.student]),
+    );
+    if (selfUser) {
+      studentById.set(selfUser.id, {
+        id: selfUser.id,
+        name: selfUser.name,
+        avatarMedia: selfUser.avatarMedia,
+      });
+    }
+
+    const activeTrainerIds = activeTrainerLinks.map((l) => l.trainerId);
+    const allowedTraineeRoutineAuthors = [user.id, ...activeTrainerIds];
+    const allTraineeIds = Array.from(
+      new Set([...studentIds, ...(isTrainee ? [user.id] : [])]),
+    );
+
+    const workoutScheduleFilter = {
+      OR: [
+        {
+          scheduledDate: {
+            gte: new Date(`${fromYmd}T00:00:00.000Z`),
+            lte: new Date(`${toYmd}T00:00:00.000Z`),
           },
+        },
+        {
+          scheduledWeekday: { in: Array.from(weekdaysInRange) as never[] },
+          scheduledDate: null,
+        },
+      ],
+    };
+
+    const routineSelect = {
+      id: true,
+      name: true,
+      traineeId: true,
+      workouts: {
+        where: workoutScheduleFilter,
+        select: {
+          id: true,
+          name: true,
+          modality: true,
+          runType: true,
+          scheduledDate: true,
+          scheduledWeekday: true,
         },
       },
-    });
-    const studentIds = activeLinks.map((l) => l.studentId);
-    const studentById = new Map(activeLinks.map((l) => [l.studentId, l.student]));
+    } as const;
 
-    const [classes, routines, sessions, completions] = await Promise.all([
-      this.prisma.inPersonClass.findMany({
-        where: {
-          trainerId,
-          startsAt: { gte: rangeStart, lt: rangeEndExclusive },
-          status: { not: 'CANCELLED' },
-        },
-        orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
-        include: {
-          student: {
-            select: {
-              id: true,
-              name: true,
-              avatarMedia: { select: avatarMediaSelect },
-            },
-          },
-        },
-      }),
-      studentIds.length === 0
-        ? Promise.resolve([])
-        : this.prisma.routine.findMany({
+    const [
+      trainerClasses,
+      traineeClasses,
+      trainerRoutines,
+      traineeRoutines,
+      sessions,
+      completions,
+    ] = await Promise.all([
+      isPersonal
+        ? this.prisma.inPersonClass.findMany({
             where: {
-              authorId: trainerId,
+              trainerId: user.id,
+              startsAt: { gte: rangeStart, lt: rangeEndExclusive },
+              status: { not: 'CANCELLED' },
+            },
+            orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+            include: CLASS_INCLUDE,
+          })
+        : Promise.resolve([]),
+      isTrainee
+        ? this.prisma.inPersonClass.findMany({
+            where: {
+              studentId: user.id,
+              startsAt: { gte: rangeStart, lt: rangeEndExclusive },
+              status: { not: 'CANCELLED' },
+            },
+            orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+            include: CLASS_INCLUDE,
+          })
+        : Promise.resolve([]),
+      isPersonal && studentIds.length > 0
+        ? this.prisma.routine.findMany({
+            where: {
+              authorId: user.id,
               traineeId: { in: studentIds },
               status: 'ACTIVE',
               kind: 'ASSIGNED',
             },
-            select: {
-              id: true,
-              name: true,
-              traineeId: true,
-              workouts: {
-                where: {
-                  OR: [
-                    {
-                      scheduledDate: {
-                        gte: new Date(`${fromYmd}T00:00:00.000Z`),
-                        lte: new Date(`${toYmd}T00:00:00.000Z`),
-                      },
-                    },
-                    {
-                      scheduledWeekday: { in: Array.from(weekdaysInRange) as never[] },
-                      scheduledDate: null,
-                    },
-                  ],
-                },
-                select: {
-                  id: true,
-                  name: true,
-                  modality: true,
-                  runType: true,
-                  scheduledDate: true,
-                  scheduledWeekday: true,
-                },
-              },
+            select: routineSelect,
+          })
+        : Promise.resolve([]),
+      isTrainee
+        ? this.prisma.routine.findMany({
+            where: {
+              traineeId: user.id,
+              authorId: { in: allowedTraineeRoutineAuthors },
+              status: 'ACTIVE',
+              kind: 'ASSIGNED',
             },
-          }),
-      studentIds.length === 0
+            select: routineSelect,
+          })
+        : Promise.resolve([]),
+      allTraineeIds.length === 0
         ? Promise.resolve([])
         : this.prisma.workoutSession.findMany({
             where: {
-              traineeId: { in: studentIds },
+              traineeId: { in: allTraineeIds },
               startedAt: { gte: rangeStart, lt: rangeEndExclusive },
               workoutId: { not: null },
             },
@@ -351,11 +391,11 @@ export class CalendarService {
               startedAt: true,
             },
           }),
-      studentIds.length === 0
+      allTraineeIds.length === 0
         ? Promise.resolve([])
         : this.prisma.workoutCompletion.findMany({
             where: {
-              traineeId: { in: studentIds },
+              traineeId: { in: allTraineeIds },
               completedOn: {
                 gte: new Date(`${fromYmd}T00:00:00.000Z`),
                 lte: new Date(`${toYmd}T00:00:00.000Z`),
@@ -384,6 +424,7 @@ export class CalendarService {
     }
 
     type Proposed = {
+      scope: CalendarItemScope;
       studentId: string;
       studentName: string;
       studentAvatar: ReturnType<MediaService['buildAvatarView']>;
@@ -407,6 +448,7 @@ export class CalendarService {
     };
 
     const buildProposed = (
+      scope: CalendarItemScope,
       student: { id: string; name: string },
       avatar: ReturnType<MediaService['buildAvatarView']>,
       routine: { id: string; name: string },
@@ -427,6 +469,7 @@ export class CalendarService {
       const hasDetailedSession = detailedKeys.has(key);
       const isCompleted = Boolean(completionId) || hasDetailedSession;
       return {
+        scope,
         studentId: student.id,
         studentName: student.name,
         studentAvatar: avatar,
@@ -451,53 +494,81 @@ export class CalendarService {
       proposedByDate.set(d, []);
     }
 
-    for (const routine of routines) {
-      const student = studentById.get(routine.traineeId);
-      if (!student) continue;
-      const avatar = this.mediaService.buildAvatarView(
-        student.avatarMedia?.status === 'ACTIVE'
-          ? { id: student.avatarMedia.id, mimeType: student.avatarMedia.mimeType }
-          : null,
-      );
+    const emitRoutines = (
+      routines: typeof trainerRoutines,
+      scope: CalendarItemScope,
+    ) => {
+      for (const routine of routines) {
+        const student = studentById.get(routine.traineeId);
+        if (!student) continue;
+        const avatar = this.mediaService.buildAvatarView(
+          student.avatarMedia?.status === 'ACTIVE'
+            ? { id: student.avatarMedia.id, mimeType: student.avatarMedia.mimeType }
+            : null,
+        );
 
-      for (const workout of routine.workouts) {
-        if (workout.scheduledDate) {
-          const ymd = workout.scheduledDate.toISOString().slice(0, 10);
-          if (!proposedByDate.has(ymd)) continue;
-          proposedByDate.get(ymd)!.push(
-            buildProposed(student, avatar, routine, workout, ymd, 'DATE', ymd, null),
-          );
-          continue;
-        }
-
-        if (workout.scheduledWeekday) {
-          for (const d of days) {
-            if (weekdayByDate.get(d) !== workout.scheduledWeekday) continue;
-            proposedByDate.get(d)!.push(
-              buildProposed(
-                student,
-                avatar,
-                routine,
-                workout,
-                d,
-                'WEEKDAY',
-                null,
-                workout.scheduledWeekday as WorkoutWeekday,
-              ),
+        for (const workout of routine.workouts) {
+          if (workout.scheduledDate) {
+            const ymd = workout.scheduledDate.toISOString().slice(0, 10);
+            if (!proposedByDate.has(ymd)) continue;
+            proposedByDate.get(ymd)!.push(
+              buildProposed(scope, student, avatar, routine, workout, ymd, 'DATE', ymd, null),
             );
+            continue;
+          }
+
+          if (workout.scheduledWeekday) {
+            for (const d of days) {
+              if (weekdayByDate.get(d) !== workout.scheduledWeekday) continue;
+              proposedByDate.get(d)!.push(
+                buildProposed(
+                  scope,
+                  student,
+                  avatar,
+                  routine,
+                  workout,
+                  d,
+                  'WEEKDAY',
+                  null,
+                  workout.scheduledWeekday as WorkoutWeekday,
+                ),
+              );
+            }
           }
         }
       }
-    }
+    };
 
-    const classesByDate = new Map<string, ReturnType<CalendarService['serializeClass']>[]>();
+    emitRoutines(trainerRoutines, 'PERSONAL');
+    emitRoutines(traineeRoutines, 'TRAINEE');
+
+    type ScopedClass = ReturnType<CalendarService['serializeClass']> & {
+      scope: CalendarItemScope;
+    };
+
+    const classesByDate = new Map<string, ScopedClass[]>();
     for (const d of days) {
       classesByDate.set(d, []);
     }
-    for (const row of classes) {
-      const ymd = formatYmdInTimeZone(row.startsAt, timezone);
-      if (!classesByDate.has(ymd)) continue;
-      classesByDate.get(ymd)!.push(this.serializeClass(row));
+
+    const emitClasses = (rows: ClassWithParticipants[], scope: CalendarItemScope) => {
+      for (const row of rows) {
+        const ymd = formatYmdInTimeZone(row.startsAt, timezone);
+        if (!classesByDate.has(ymd)) continue;
+        classesByDate.get(ymd)!.push({
+          scope,
+          ...this.serializeClass(row),
+        });
+      }
+    };
+
+    emitClasses(trainerClasses, 'PERSONAL');
+    emitClasses(traineeClasses, 'TRAINEE');
+
+    for (const list of classesByDate.values()) {
+      list.sort((a, b) =>
+        a.startsAt === b.startsAt ? a.id.localeCompare(b.id) : a.startsAt.localeCompare(b.startsAt),
+      );
     }
 
     return {
@@ -512,7 +583,7 @@ export class CalendarService {
     };
   }
 
-  private serializeClass(row: ClassWithStudent) {
+  private serializeClass(row: ClassWithParticipants) {
     return {
       id: row.id,
       trainerId: row.trainerId,
@@ -525,6 +596,15 @@ export class CalendarService {
       notes: row.notes,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
+      trainer: {
+        id: row.trainer.id,
+        name: row.trainer.name,
+        avatar: this.mediaService.buildAvatarView(
+          row.trainer.avatarMedia?.status === 'ACTIVE'
+            ? { id: row.trainer.avatarMedia.id, mimeType: row.trainer.avatarMedia.mimeType }
+            : null,
+        ),
+      },
       student: {
         id: row.student.id,
         name: row.student.name,

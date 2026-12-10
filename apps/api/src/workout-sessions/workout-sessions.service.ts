@@ -417,6 +417,9 @@ export class WorkoutSessionsService {
             finishedAt,
             status: 'COMPLETED',
             feedback: dto.feedback?.trim() || null,
+            avgHeartRate: dto.avgHeartRate ?? null,
+            maxHeartRate: dto.maxHeartRate ?? null,
+            calories: dto.calories ?? null,
             requestHash,
           },
         });
@@ -526,12 +529,15 @@ export class WorkoutSessionsService {
     if (
       dto.startedAt === undefined &&
       dto.finishedAt === undefined &&
-      dto.feedback === undefined
+      dto.feedback === undefined &&
+      dto.avgHeartRate === undefined &&
+      dto.maxHeartRate === undefined &&
+      dto.calories === undefined
     ) {
       throw new AppException(
         HttpStatus.BAD_REQUEST,
         ErrorCode.VALIDATION_ERROR,
-        'At least one of startedAt, finishedAt, or feedback is required.',
+        'At least one updatable field is required.',
       );
     }
 
@@ -581,6 +587,9 @@ export class WorkoutSessionsService {
         startedAt,
         finishedAt,
         ...(dto.feedback !== undefined ? { feedback: dto.feedback?.trim() || null } : {}),
+        ...(dto.avgHeartRate !== undefined ? { avgHeartRate: dto.avgHeartRate } : {}),
+        ...(dto.maxHeartRate !== undefined ? { maxHeartRate: dto.maxHeartRate } : {}),
+        ...(dto.calories !== undefined ? { calories: dto.calories } : {}),
         editedAt: new Date(),
       },
       include: SESSION_DETAIL_INCLUDE,
@@ -725,6 +734,9 @@ export class WorkoutSessionsService {
       startedAt: startedAt.toISOString(),
       finishedAt: finishedAt.toISOString(),
       feedback: dto.feedback?.trim() || null,
+      avgHeartRate: dto.avgHeartRate ?? null,
+      maxHeartRate: dto.maxHeartRate ?? null,
+      calories: dto.calories ?? null,
       exercises: dto.exercises
         .slice()
         .sort((a, b) => a.position - b.position)
@@ -763,6 +775,9 @@ export class WorkoutSessionsService {
       finishedAt: session.finishedAt.toISOString(),
       status: session.status,
       feedback: session.feedback,
+      avgHeartRate: session.avgHeartRate,
+      maxHeartRate: session.maxHeartRate,
+      calories: session.calories,
       editedAt: session.editedAt ? session.editedAt.toISOString() : null,
       createdAt: session.createdAt.toISOString(),
       exercises: session.exercises.map((ex) => ({

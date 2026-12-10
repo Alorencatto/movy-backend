@@ -24,23 +24,24 @@ import {
 
 @ApiTags('Calendar')
 @ApiBearerAuth()
-@Roles(UserRole.PERSONAL)
 @Controller()
 export class CalendarController {
   constructor(private readonly calendarService: CalendarService) {}
 
   @Get('me/calendar')
+  @Roles(UserRole.PERSONAL, UserRole.TRAINEE)
   @ApiOperation({
     summary:
-      'Aggregated trainer calendar: in-person classes + proposed workouts from ACTIVE plans',
+      'Aggregated calendar for PERSONAL and/or TRAINEE: in-person classes + proposed workouts from ACTIVE plans',
   })
-  @ApiResponse({ status: 200, description: 'Calendar days in trainer timezone' })
+  @ApiResponse({ status: 200, description: 'Calendar days in user timezone with item scope' })
   @ApiResponse({ status: 400, description: 'Invalid or too large from/to window' })
   getCalendar(@CurrentUser() user: AuthUser, @Query() query: TrainerCalendarQueryDto) {
-    return this.calendarService.getTrainerCalendar(user.id, query);
+    return this.calendarService.getCalendar(user, query);
   }
 
   @Post('me/in-person-classes')
+  @Roles(UserRole.PERSONAL)
   @ApiOperation({ summary: 'Schedule an in-person class with a linked student' })
   @ApiResponse({ status: 201, description: 'In-person class created' })
   @ApiResponse({ status: 404, description: 'Student link not found' })
@@ -49,6 +50,7 @@ export class CalendarController {
   }
 
   @Get('me/in-person-classes')
+  @Roles(UserRole.PERSONAL)
   @ApiOperation({ summary: 'List in-person classes in a date range' })
   @ApiResponse({ status: 200, description: 'Paginated in-person classes' })
   listInPersonClasses(@CurrentUser() user: AuthUser, @Query() query: ListInPersonClassesQueryDto) {
@@ -56,6 +58,7 @@ export class CalendarController {
   }
 
   @Get('me/in-person-classes/:id')
+  @Roles(UserRole.PERSONAL)
   @ApiOperation({ summary: 'Get a single in-person class' })
   @ApiResponse({ status: 200, description: 'In-person class detail' })
   @ApiResponse({ status: 404, description: 'Not found' })
@@ -67,6 +70,7 @@ export class CalendarController {
   }
 
   @Patch('me/in-person-classes/:id')
+  @Roles(UserRole.PERSONAL)
   @ApiOperation({ summary: 'Update an in-person class (schedule, status, notes)' })
   @ApiResponse({ status: 200, description: 'In-person class updated' })
   @ApiResponse({ status: 404, description: 'Not found' })
@@ -79,6 +83,7 @@ export class CalendarController {
   }
 
   @Delete('me/in-person-classes/:id')
+  @Roles(UserRole.PERSONAL)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Cancel an in-person class (soft cancel, idempotent)' })
   @ApiResponse({ status: 200, description: 'In-person class cancelled' })

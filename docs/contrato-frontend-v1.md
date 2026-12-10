@@ -614,6 +614,9 @@ interface WorkoutSessionView {
   finishedAt: string;
   status: 'COMPLETED';
   feedback: string | null;
+  avgHeartRate: number | null; // 30–250 ou null
+  maxHeartRate: number | null; // 30–250 ou null
+  calories: number | null; // 0–5000 ou null
   editedAt: string | null; // preenchido após PATCH
   createdAt: string;
   exercises: SessionExerciseView[];
@@ -739,7 +742,7 @@ interface PublicRoutine {
 | DELETE | `/invitations/{id}` | Bearer | PERSONAL | Revoga convite |
 | GET | `/students/{id}` | Bearer | PERSONAL | Resumo do aluno |
 | DELETE | `/students/{id}/link` | Bearer | qualquer | Encerra vínculo |
-| GET | `/me/calendar` | Bearer | PERSONAL | Calendário agregado (aulas + treinos propostos) |
+| GET | `/me/calendar` | Bearer | PERSONAL, TRAINEE | Calendário agregado (aulas + treinos propostos, com `scope`) |
 | POST | `/me/in-person-classes` | Bearer | PERSONAL | Agenda aula presencial |
 | GET | `/me/in-person-classes` | Bearer | PERSONAL | Lista aulas no intervalo |
 | GET | `/me/in-person-classes/{id}` | Bearer | PERSONAL | Detalhe da aula |
@@ -1046,18 +1049,20 @@ O `{id}` é o **outro lado do vínculo**:
 - O aluno mantém suas sessões registradas.
 - Rotinas autorais do personal deixam de ficar disponíveis para o aluno.
 
-### 4.4b Calendário do personal
+### 4.4b Calendário (personal e aluno)
 
 Spec de UI: [`spec-front-calendario-personal-v1.md`](./spec-front-calendario-personal-v1.md).
 
-#### `GET /me/calendar` — Bearer + `PERSONAL`
+#### `GET /me/calendar` — Bearer + `PERSONAL` ou `TRAINEE`
 
 Query obrigatória: `from`, `to` (`YYYY-MM-DD`). Janela máxima **62 dias**.
 
-**Resposta 200:** `TrainerCalendarResponse` — dias no timezone do personal, cada um com:
+**Resposta 200:** `TrainerCalendarResponse` — dias no `timezone` do usuário (com fallback para o `timezone` do personal ativo quando aluno), cada um com:
 
-- `inPersonClasses` (omite `CANCELLED`)
-- `proposedWorkouts` de rotinas `ACTIVE`/`ASSIGNED` do personal com `scheduledDate` ou `scheduledWeekday` no intervalo
+- `inPersonClasses` (omite `CANCELLED`; traz `trainer`, `student` e `scope: 'PERSONAL' | 'TRAINEE'`)
+- `proposedWorkouts` de rotinas `ACTIVE`/`ASSIGNED` com `scheduledDate` ou `scheduledWeekday` no intervalo (`scope: 'PERSONAL' | 'TRAINEE'`)
+
+> Quando o usuário possui ambos os papéis (`PERSONAL` e `TRAINEE`), o calendário retorna os itens dos dois papéis, distinguindo cada item pelo campo `scope: 'PERSONAL' | 'TRAINEE'`.
 
 Musculação sem agenda **não** entra em `proposedWorkouts`.
 
@@ -1621,6 +1626,9 @@ Regras:
   "finishedAt": "2026-12-07T10:45:00.000Z",
   "status": "COMPLETED",
   "feedback": "Treino concluído",
+  "avgHeartRate": 128,
+  "maxHeartRate": 171,
+  "calories": 312,
   "editedAt": null,
   "createdAt": "2026-12-07T10:45:01.000Z",
   "exercises": [],

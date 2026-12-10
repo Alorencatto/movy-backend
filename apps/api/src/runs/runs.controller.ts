@@ -53,4 +53,18 @@ export class RunsController {
   ) {
     return this.runsService.listStudentRunSessions(user.id, studentId);
   }
+
+  @Get('students/:id/run-sessions/:sessionId')
+  @Roles(UserRole.PERSONAL)
+  @ApiOperation({
+    summary:
+      'Get student run session detail (same shape as GET /me/run-sessions/:id; omits metrics when source is STRAVA)',
+  })
+  getStudentDetail(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) studentId: string,
+    @Param('sessionId', new ParseUUIDPipe()) sessionId: string,
+  ) {
+    return this.runsService.getStudentRunSession(user.id, studentId, sessionId);
+  }
 }
