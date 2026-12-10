@@ -57,6 +57,10 @@ const responseSchemas = {
   RoutineStatus: { type: 'string', enum: ['DRAFT', 'ACTIVE', 'ARCHIVED'] },
   RoutineKind: { type: 'string', enum: ['ASSIGNED', 'TEMPLATE'] },
   PlannedSetType: { type: 'string', enum: ['WORK', 'WARMUP', 'DROP'] },
+  WorkoutWeekday: {
+    type: 'string',
+    enum: ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'],
+  },
   ProfileAvatarView: {
     type: 'object',
     properties: {
@@ -113,12 +117,31 @@ const responseSchemas = {
   },
   AuthTokensResponse: {
     type: 'object',
+    required: ['accessToken', 'refreshToken', 'tokenType', 'expiresIn', 'user'],
     properties: {
       accessToken: { type: 'string' },
       refreshToken: { type: 'string' },
-      accessTokenExpiresAt: { type: 'string', format: 'date-time' },
-      refreshTokenExpiresAt: { type: 'string', format: 'date-time' },
+      tokenType: { type: 'string', enum: ['Bearer'], example: 'Bearer' },
+      expiresIn: {
+        type: 'integer',
+        example: 900,
+        description: 'Access token lifetime in seconds.',
+      },
       user: { $ref: '#/components/schemas/UserView' },
+    },
+  },
+  RefreshTokensResponse: {
+    type: 'object',
+    required: ['accessToken', 'refreshToken', 'tokenType', 'expiresIn'],
+    properties: {
+      accessToken: { type: 'string' },
+      refreshToken: { type: 'string' },
+      tokenType: { type: 'string', enum: ['Bearer'], example: 'Bearer' },
+      expiresIn: {
+        type: 'integer',
+        example: 900,
+        description: 'Access token lifetime in seconds.',
+      },
     },
   },
   PlannedSetView: {
@@ -130,6 +153,7 @@ const responseSchemas = {
       targetReps: { type: 'integer', nullable: true },
       targetSeconds: { type: 'integer', nullable: true },
       targetLoadKg: { type: 'number', nullable: true },
+      restSeconds: { type: 'integer', nullable: true },
     },
   },
   WorkoutSegmentView: {
@@ -182,6 +206,16 @@ const responseSchemas = {
       position: { type: 'integer' },
       modality: { $ref: '#/components/schemas/WorkoutModality' },
       runType: { allOf: [{ $ref: '#/components/schemas/RunWorkoutType' }], nullable: true },
+      scheduledDate: {
+        type: 'string',
+        nullable: true,
+        example: '2026-12-10',
+        description: 'YYYY-MM-DD when fixed-date workout; null otherwise.',
+      },
+      scheduledWeekday: {
+        allOf: [{ $ref: '#/components/schemas/WorkoutWeekday' }],
+        nullable: true,
+      },
       exercises: {
         type: 'array',
         items: { $ref: '#/components/schemas/RoutineExerciseView' },
@@ -228,6 +262,15 @@ const responseSchemas = {
       position: { type: 'integer' },
       modality: { $ref: '#/components/schemas/WorkoutModality' },
       runType: { allOf: [{ $ref: '#/components/schemas/RunWorkoutType' }], nullable: true },
+      scheduledDate: {
+        type: 'string',
+        nullable: true,
+        example: '2026-12-10',
+      },
+      scheduledWeekday: {
+        allOf: [{ $ref: '#/components/schemas/WorkoutWeekday' }],
+        nullable: true,
+      },
       routineId: { type: 'string', format: 'uuid' },
       routineName: { type: 'string' },
       routineRevision: { type: 'integer' },
@@ -336,8 +379,8 @@ const doc = {
       'Dev (`AUTH_DISABLED=true`): não exige Bearer; use header `X-Dev-User-Id` para impersonar usuário.',
       'Prod: `Authorization: Bearer <accessToken>`.',
       '',
-      'Treinos de corrida: `Workout.modality=RUNNING` + `runType` + `segments` (prescrição).',
-      'Execução de corrida / Strava ainda não existe.',
+      'Treinos de corrida: `Workout.modality=RUNNING` + `runType` + `segments` (prescrição),',
+      '`POST/GET /me/run-sessions`, `GET /students/{id}/run-sessions/{sessionId}` e integração Strava.',
       '',
       'Foto de perfil: `PUT/DELETE /me/avatar`; `GET /me` e listagens de alunos/personais incluem `avatar`.',
       '',
@@ -405,6 +448,7 @@ const doc = {
 const enrich = [
   ['/v1/auth/register', 'post', '201', 'AuthTokensResponse'],
   ['/v1/auth/login', 'post', '200', 'AuthTokensResponse'],
+  ['/v1/auth/refresh', 'post', '200', 'RefreshTokensResponse'],
   ['/v1/me', 'get', '200', 'UserProfileView'],
   ['/v1/me/avatar', 'put', '200', 'UserProfileView'],
   ['/v1/me/avatar', 'delete', '200', 'UserProfileView'],

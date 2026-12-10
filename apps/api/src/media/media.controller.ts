@@ -30,7 +30,9 @@ import type { HandleUploadBody } from '@vercel/blob/client';
 import type { Request, Response } from 'express';
 import { type AuthUser, CurrentUser, Public } from '../common/auth/decorators';
 import {
+  BlobUploadSessionResponseDto,
   CreateBlobUploadSessionDto,
+  MediaItemResponseDto,
   PublicMediaQueryDto,
   UploadMediaMetadataDto,
 } from './dto/media.dto';
@@ -61,7 +63,11 @@ export class MediaController {
     summary:
       'Upload an exercise image or video via multipart/form-data (Vercel body limit ~4.5MB; use upload-session for larger files)',
   })
-  @ApiResponse({ status: 201, description: 'Media uploaded and metadata saved' })
+  @ApiResponse({
+    status: 201,
+    description: 'Media uploaded and metadata saved',
+    type: MediaItemResponseDto,
+  })
   @ApiResponse({ status: 400, description: 'Invalid file type or metadata' })
   @ApiResponse({ status: 413, description: 'File exceeds upload size limit' })
   upload(
@@ -78,7 +84,11 @@ export class MediaController {
     summary:
       'Create a Vercel Blob client-upload session for large media (bypass Function 4.5MB body limit)',
   })
-  @ApiResponse({ status: 201, description: 'Upload session created' })
+  @ApiResponse({
+    status: 201,
+    description: 'Upload session created for @vercel/blob/client upload()',
+    type: BlobUploadSessionResponseDto,
+  })
   createUploadSession(
     @CurrentUser() user: AuthUser,
     @Body() dto: CreateBlobUploadSessionDto,

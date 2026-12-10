@@ -88,17 +88,20 @@ export class MediaService {
       );
     }
 
+    const mediaId = randomUUID();
     const extension = CONTENT_TYPE_TO_EXTENSION[dto.contentType];
-    const pathname = `${randomUUID()}.${extension}`;
+    const pathname = `${mediaId}.${extension}`;
     const maximumSizeInBytes = extension === 'mp4' ? this.videoMaxBytes : this.maxBytes;
 
     return {
+      mediaId,
       pathname,
       contentType: dto.contentType,
       maximumSizeInBytes,
       handleUploadUrl: '/v1/media/blob-upload',
       access: 'private' as const,
       clientPayload: JSON.stringify({
+        mediaId,
         source: dto.source?.trim() || 'user_upload',
         license: dto.license?.trim() || 'proprietary',
         attribution: dto.attribution?.trim() || null,
@@ -429,6 +432,12 @@ export class MediaService {
     return { deleted: true };
   }
 
+  async deleteStorageObjects(storageKeys: string[]): Promise<void> {
+    await Promise.all(
+      storageKeys.map((key) => this.storage.delete(key).catch(() => undefined)),
+    );
+  }
+
   private async findActiveMediaOrThrow(mediaId: string) {
     const asset = await this.prisma.mediaAsset.findFirst({
       where: {
@@ -586,8 +595,15 @@ export class MediaService {
       return;
     }
 
+    const stem = blob.pathname.split('.')[0];
+    const deterministicId =
+      stem && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stem)
+        ? stem
+        : undefined;
+
     await this.prisma.mediaAsset.create({
       data: {
+        ...(deterministicId ? { id: deterministicId } : {}),
         storageKey: blob.pathname,
         mimeType,
         byteSize: blob.size ?? 0,

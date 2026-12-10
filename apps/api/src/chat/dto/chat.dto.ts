@@ -8,3 +8,20 @@ export class SendChatMessageDto {
   @MaxLength(2000)
   body!: string;
 }
+
+export class ReportChatMessageDto {
+  @ApiProperty({
+    example: 'Conteúdo impróprio ou ofensivo',
+    minLength: 1,
+    maxLength: 500,
+  })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class ReportChatMessageResponseDto {
+  @ApiProperty({ example: true })
+  reported!: boolean;
+}

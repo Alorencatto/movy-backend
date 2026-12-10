@@ -65,6 +65,12 @@ export const envSchema = z.object({
   EMAIL_PROVIDER: z.enum(['resend', 'noop']).default('noop'),
   RESEND_API_KEY: z.string().min(1).optional(),
   EMAIL_FROM: z.string().min(3).optional(),
+  /** E-mail da equipe de suporte para denúncias de conteúdo (#9). */
+  SUPPORT_EMAIL: z.string().email().default('suporte@movy.app'),
+  /** Base URL da tela de redefinição de senha no painel/universal link (#14). */
+  PASSWORD_RESET_URL_BASE: z.string().url().default('https://painel.movy.app/redefinir-senha'),
+  /** Validade do token de redefinição de senha em minutos (#14). Default: 60 (1h). */
+  PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),
   /** Push local-first: noop não chama rede. */
   PUSH_PROVIDER: z.enum(['noop', 'fcm']).default('noop'),
   FCM_PROJECT_ID: z.string().min(1).optional(),
@@ -74,6 +80,8 @@ export const envSchema = z.object({
   OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().min(0).max(600_000).default(5_000),
   THROTTLE_TTL_SECONDS: z.coerce.number().int().min(1).default(60),
   THROTTLE_LIMIT: z.coerce.number().int().min(1).default(120),
+  /** Limite por usuário autenticado por janela (default: max(THROTTLE_LIMIT, 300)). */
+  USER_THROTTLE_LIMIT: z.coerce.number().int().min(1).optional(),
   AUTH_THROTTLE_LIMIT: z.coerce.number().int().min(1).default(20),
   PUBLIC_THROTTLE_LIMIT: z.coerce.number().int().min(1).default(60),
   /**

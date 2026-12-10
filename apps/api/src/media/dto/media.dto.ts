@@ -44,3 +44,52 @@ export class PublicMediaQueryDto {
   @MaxLength(128)
   sig!: string;
 }
+
+export class BlobUploadSessionResponseDto {
+  @ApiProperty({
+    format: 'uuid',
+    description: 'Deterministic MediaAsset ID that will be created when the blob upload completes',
+  })
+  mediaId!: string;
+
+  @ApiProperty({ example: '8a1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e.mp4' })
+  pathname!: string;
+
+  @ApiProperty({ enum: ['image/jpeg', 'image/png', 'image/webp', 'video/mp4'] })
+  contentType!: string;
+
+  @ApiProperty({ example: 104857600 })
+  maximumSizeInBytes!: number;
+
+  @ApiProperty({ example: '/v1/media/blob-upload' })
+  handleUploadUrl!: string;
+
+  @ApiProperty({ enum: ['private'], example: 'private' })
+  access!: 'private';
+
+  @ApiProperty({ description: 'JSON string to pass directly as clientPayload to @vercel/blob upload()' })
+  clientPayload!: string;
+}
+
+export class MediaItemResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ example: 'image/jpeg' })
+  mimeType!: string;
+
+  @ApiProperty({ example: 245810 })
+  byteSize!: number;
+
+  @ApiProperty({ example: 'user_upload' })
+  source!: string;
+
+  @ApiProperty({ example: 'proprietary' })
+  license!: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  attribution!: string | null;
+
+  @ApiProperty({ format: 'date-time' })
+  createdAt!: string;
+}
