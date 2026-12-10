@@ -126,7 +126,7 @@ export class UpdateExerciseDto {
 }
 
 export class ListExercisesQueryDto extends CursorPaginationQueryDto {
-  @ApiPropertyOptional({ description: 'Search by name or instructions' })
+  @ApiPropertyOptional({ description: 'Search by name or instructions, ignoring case and accents' })
   @IsOptional()
   @IsString()
   @MaxLength(100)

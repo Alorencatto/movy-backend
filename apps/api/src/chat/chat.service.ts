@@ -8,6 +8,8 @@ import type { CursorPaginationQueryDto } from '../common/pagination/pagination-q
 import type { EnvConfig } from '../config/env.schema';
 import { PrismaService } from '../database/prisma.service';
 import { EMAIL_PROVIDER, type EmailProvider } from '../email/email.types';
+import { mediaKind } from '../media/chat-media.util';
+import { MediaService } from '../media/media.service';
 import { NotificationType } from '../notifications/push.types';
 import { NotificationsService } from '../notifications/notifications.service';
 import { RelationshipsService } from '../relationships/relationships.service';
@@ -18,6 +20,15 @@ interface MessageCursor {
   id: string;
 }
 
+const attachmentsInclude = {
+  attachments: {
+    orderBy: { position: 'asc' },
+    include: { media: true },
+  },
+} satisfies Prisma.ChatMessageInclude;
+
+type MessageWithAttachments = Prisma.ChatMessageGetPayload<{ include: typeof attachmentsInclude }>;
+
 @Injectable()
 export class ChatService {
   private readonly logger = new Logger(ChatService.name);
@@ -27,6 +38,7 @@ export class ChatService {
     private readonly prisma: PrismaService,
     private readonly relationshipsService: RelationshipsService,
     private readonly notificationsService: NotificationsService,
+    private readonly mediaService: MediaService,
     @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
     configService: ConfigService<EnvConfig, true>,
   ) {
@@ -55,6 +67,13 @@ export class ChatService {
             body: true,
             senderId: true,
             createdAt: true,
+            deletedAt: true,
+            attachments: {
+              where: { media: { status: 'ACTIVE' } },
+              orderBy: { position: 'asc' },
+              take: 1,
+              select: { media: { select: { mimeType: true } } },
+            },
           },
         },
         _count: {
@@ -63,6 +82,7 @@ export class ChatService {
               where: {
                 senderId: { not: userId },
                 readAt: null,
+                deletedAt: null,
               },
             },
           },
@@ -86,6 +106,11 @@ export class ChatService {
               body: thread.messages[0].body,
               senderId: thread.messages[0].senderId,
               createdAt: thread.messages[0].createdAt.toISOString(),
+              deletedAt: thread.messages[0].deletedAt?.toISOString() ?? null,
+              attachmentKind:
+                thread.messages[0].attachments[0] && !thread.messages[0].deletedAt
+                  ? mediaKind(thread.messages[0].attachments[0].media.mimeType)
+                  : null,
             }
           : null,
       })),
@@ -93,12 +118,12 @@ export class ChatService {
   }
 
   async openOrGetStudentThread(trainerId: string, studentId: string) {
-    await this.relationshipsService.assertActiveLink(trainerId, studentId);
+    await this.relationshipsService.assertOpenLink(trainerId, studentId);
     return this.openOrGetThread(trainerId, studentId);
   }
 
   async openOrGetTrainerThread(studentId: string, trainerId: string) {
-    await this.relationshipsService.assertActiveLink(trainerId, studentId);
+    await this.relationshipsService.assertOpenLink(trainerId, studentId);
     return this.openOrGetThread(trainerId, studentId);
   }
 
@@ -124,25 +149,11 @@ export class ChatService {
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
-      select: {
-        id: true,
-        threadId: true,
-        senderId: true,
-        body: true,
-        createdAt: true,
-        readAt: true,
-      },
+      include: attachmentsInclude,
     });
 
     return buildPaginatedResponse(
-      rows.map((row) => ({
-        id: row.id,
-        threadId: row.threadId,
-        senderId: row.senderId,
-        body: row.body,
-        createdAt: row.createdAt.toISOString(),
-        readAt: row.readAt ? row.readAt.toISOString() : null,
-      })),
+      rows.map((row) => this.serializeMessage(row)),
       limit,
       (last) => ({
         createdAt: last.createdAt,
@@ -153,40 +164,79 @@ export class ChatService {
 
   async sendMessage(userId: string, threadId: string, dto: SendChatMessageDto) {
     const thread = await this.requireThreadParticipant(userId, threadId);
-    const active = await this.relationshipsService.hasActiveLink(thread.trainerId, thread.studentId);
-    if (!active) {
-      throw new AppException(
-        HttpStatus.FORBIDDEN,
-        ErrorCode.LINK_REVOKED,
-        'Chat requires an active trainer-student link.',
-      );
-    }
-
-    const body = dto.body.trim();
-    if (!body) {
+    const body = dto.body?.trim() ?? '';
+    const mediaIds = (dto.attachments ?? []).map(({ mediaId }) => mediaId);
+    if ((!body && !mediaIds.length) || new Set(mediaIds).size !== mediaIds.length) {
       throw new AppException(
         HttpStatus.BAD_REQUEST,
         ErrorCode.VALIDATION_ERROR,
-        'Message body cannot be empty.',
+        'Send text or unique attachments.',
       );
     }
 
     const message = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.chatMessage.create({
-        data: {
-          threadId: thread.id,
-          senderId: userId,
-          body,
+      const senders = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM users WHERE id = ${userId}::uuid AND status = 'ACTIVE' FOR SHARE
+      `;
+      const openLinks = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM trainer_student_links
+        WHERE trainer_id = ${thread.trainerId}::uuid AND student_id = ${thread.studentId}::uuid
+          AND status <> 'ENDED'
+        FOR SHARE
+      `;
+      if (!senders.length || !openLinks.length) {
+        throw new AppException(
+          HttpStatus.FORBIDDEN,
+          ErrorCode.LINK_REVOKED,
+          'Chat requires an open trainer-student link.',
+        );
+      }
+
+      const media = await tx.mediaAsset.findMany({
+        where: {
+          id: { in: mediaIds },
+          ownerId: userId,
+          purpose: 'CHAT',
+          status: 'ACTIVE',
+          chatAttachment: null,
         },
-        select: {
-          id: true,
-          threadId: true,
-          senderId: true,
-          body: true,
-          createdAt: true,
-          readAt: true,
-        },
+        select: { mimeType: true },
       });
+      if (
+        media.length !== mediaIds.length ||
+        (media.length > 1 && media.some((m) => mediaKind(m.mimeType) === 'AUDIO'))
+      ) {
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          ErrorCode.VALIDATION_ERROR,
+          'Attachments must be unused chat media owned by the sender. Audio must be sent alone.',
+        );
+      }
+
+      let created: MessageWithAttachments;
+      try {
+        created = await tx.chatMessage.create({
+          data: {
+            threadId: thread.id,
+            senderId: userId,
+            body,
+            attachments: {
+              create: mediaIds.map((mediaId, position) => ({ mediaId, position })),
+            },
+          },
+          include: attachmentsInclude,
+        });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          throw new AppException(
+            HttpStatus.BAD_REQUEST,
+            ErrorCode.VALIDATION_ERROR,
+            'Attachment is already used.',
+          );
+        }
+        throw error;
+      }
+
       await tx.chatThread.update({
         where: { id: thread.id },
         data: { updatedAt: new Date() },
@@ -195,19 +245,93 @@ export class ChatService {
     });
 
     const recipientId = userId === thread.trainerId ? thread.studentId : thread.trainerId;
+    const view = this.serializeMessage(message);
+    const attachmentKind = view.attachments[0]?.kind;
+    const attachmentPreview = attachmentKind
+      ? { IMAGE: 'Mandou uma foto', VIDEO: 'Mandou um vídeo', AUDIO: 'Mandou um áudio' }[
+          attachmentKind
+        ]
+      : '';
     await this.notificationsService.enqueue(recipientId, NotificationType.CHAT_MESSAGE_RECEIVED, {
       threadId: thread.id,
       messageId: message.id,
-      message: body.slice(0, 120),
+      senderId: userId,
+      personalId: thread.trainerId,
+      traineeId: thread.studentId,
+      message: body.slice(0, 120) || attachmentPreview,
     });
 
+    return view;
+  }
+
+  async deleteMessage(userId: string, threadId: string, messageId: string) {
+    await this.requireThreadParticipant(userId, threadId);
+    const storageKeys = await this.prisma.$transaction(async (tx) => {
+      const message = await tx.chatMessage.findFirst({
+        where: { id: messageId, threadId, senderId: userId },
+        include: attachmentsInclude,
+      });
+      if (!message) {
+        throw new AppException(
+          HttpStatus.NOT_FOUND,
+          ErrorCode.NOT_FOUND,
+          'Chat message not found.',
+        );
+      }
+      if (!message.deletedAt && Date.now() - message.createdAt.getTime() > 24 * 60 * 60_000) {
+        throw new AppException(
+          HttpStatus.FORBIDDEN,
+          ErrorCode.FORBIDDEN,
+          'Message deletion window expired.',
+        );
+      }
+      if (!message.deletedAt) {
+        await tx.chatMessage.updateMany({
+          where: { id: messageId, deletedAt: null },
+          data: { deletedAt: new Date(), body: '' },
+        });
+        await tx.mediaAsset.updateMany({
+          where: { chatAttachment: { messageId } },
+          data: { status: 'DELETED' },
+        });
+      }
+      return message.attachments.map(({ media }) => media.storageKey);
+    });
+
+    // Keep attachment rows so a retry can clean up an object if storage was unavailable.
+    await this.mediaService.deleteStorageObjects(storageKeys, { strict: true });
+    return { deleted: true as const };
+  }
+
+  private serializeMessage(row: MessageWithAttachments) {
     return {
-      id: message.id,
-      threadId: message.threadId,
-      senderId: message.senderId,
-      body: message.body,
-      createdAt: message.createdAt.toISOString(),
-      readAt: message.readAt ? message.readAt.toISOString() : null,
+      id: row.id,
+      threadId: row.threadId,
+      senderId: row.senderId,
+      body: row.body,
+      createdAt: row.createdAt.toISOString(),
+      readAt: row.readAt?.toISOString() ?? null,
+      deletedAt: row.deletedAt?.toISOString() ?? null,
+      attachments: row.deletedAt
+        ? []
+        : row.attachments.flatMap(({ media }) => {
+            if (media.status !== 'ACTIVE') return [];
+            const { url, expiresAt } = this.mediaService.buildSignedAccess(media.id);
+            return [
+              {
+                mediaId: media.id,
+                kind: mediaKind(media.mimeType),
+                mimeType: media.mimeType,
+                byteSize: media.byteSize,
+                durationSeconds: media.durationSeconds,
+                width: media.width,
+                height: media.height,
+                thumbnailUrl: null,
+                url,
+                expiresAt,
+              },
+            ];
+          }),
     };
   }
 
@@ -219,6 +343,7 @@ export class ChatService {
         threadId,
         senderId: { not: userId },
         readAt: null,
+        deletedAt: null,
       },
       data: { readAt: now },
     });
@@ -262,11 +387,7 @@ export class ChatService {
     });
 
     if (!message) {
-      throw new AppException(
-        HttpStatus.NOT_FOUND,
-        ErrorCode.NOT_FOUND,
-        'Chat message not found.',
-      );
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Chat message not found.');
     }
 
     if (message.senderId === userId) {

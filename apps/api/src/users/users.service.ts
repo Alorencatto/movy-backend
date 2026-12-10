@@ -185,26 +185,37 @@ export class UsersService {
     const now = new Date();
     const scrambledPasswordHash = `deleted:${sha256Hex(generateOpaqueToken(32))}`;
 
-    const ownedActiveMedia = await this.prisma.mediaAsset.findMany({
-      where: { ownerId: userId, status: 'ACTIVE' },
-      select: { id: true, storageKey: true },
-    });
-    const ownedMediaIds = ownedActiveMedia.map((m) => m.id);
-    const ownedStorageKeys = ownedActiveMedia.map((m) => m.storageKey);
+    const ownedStorageKeys = await this.prisma.$transaction(async (tx) => {
+      await tx.passwordResetToken.deleteMany({
+        where: { userId },
+      });
 
-    await this.prisma.$transaction(async (tx) => {
       await tx.refreshSession.updateMany({
         where: { userId, revokedAt: null },
         data: { revokedAt: now },
       });
 
-      await tx.passwordResetToken.deleteMany({
-        where: { userId },
+      // Lock the account before purging questionnaires so a concurrent write cannot recreate one.
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          status: 'DISABLED',
+          name: anonymizedDeletedName(),
+          email: anonymizedDeletedEmail(userId),
+          passwordHash: scrambledPasswordHash,
+          avatarMediaId: null,
+        },
       });
+
+      const ownedMedia = await tx.mediaAsset.findMany({
+        where: { ownerId: userId },
+        select: { id: true, storageKey: true },
+      });
+      const ownedMediaIds = ownedMedia.map((media) => media.id);
 
       await tx.trainerStudentLink.updateMany({
         where: {
-          status: 'ACTIVE',
+          status: { not: 'ENDED' },
           OR: [{ trainerId: userId }, { studentId: userId }],
         },
         data: {
@@ -213,13 +224,31 @@ export class UsersService {
         },
       });
 
+      const clearedStudentProfile = {
+        studentName: null,
+        inviteeEmail: null,
+        whatsapp: null,
+        birthDate: null,
+        goal: null,
+        goalNotes: null,
+      };
+      await tx.trainerStudentLink.updateMany({
+        where: { studentId: userId },
+        data: clearedStudentProfile,
+      });
+      await tx.invitation.updateMany({
+        where: { acceptedBy: userId },
+        data: clearedStudentProfile,
+      });
+      await tx.anamnesisVersion.deleteMany({ where: { studentId: userId } });
+
       await tx.invitation.updateMany({
         where: {
           trainerId: userId,
           revokedAt: null,
           acceptedAt: null,
         },
-        data: { revokedAt: now },
+        data: { revokedAt: now, ...clearedStudentProfile },
       });
 
       await tx.shareLink.updateMany({
@@ -229,6 +258,8 @@ export class UsersService {
         },
         data: { revokedAt: now },
       });
+
+      await tx.notificationPreference.deleteMany({ where: { userId } });
 
       await tx.devicePushToken.deleteMany({
         where: { userId },
@@ -298,18 +329,6 @@ export class UsersService {
         data: { notes: null },
       });
 
-      // Detach avatar before marking owned media deleted
-      await tx.user.update({
-        where: { id: userId },
-        data: {
-          status: 'DISABLED',
-          name: anonymizedDeletedName(),
-          email: anonymizedDeletedEmail(userId),
-          passwordHash: scrambledPasswordHash,
-          avatarMediaId: null,
-        },
-      });
-
       if (ownedMediaIds.length > 0) {
         await tx.exerciseMedia.deleteMany({
           where: { mediaAssetId: { in: ownedMediaIds } },
@@ -319,6 +338,7 @@ export class UsersService {
           data: { status: 'DELETED' },
         });
       }
+      return ownedMedia.map((media) => media.storageKey);
     });
 
     if (ownedStorageKeys.length > 0) {

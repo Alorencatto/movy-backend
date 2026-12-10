@@ -15,7 +15,12 @@ import { UserRole } from '@open-gym/domain';
 import type { Response } from 'express';
 import { type AuthUser, CurrentUser, Roles } from '../common/auth/decorators';
 import { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
-import { PatchWorkoutSessionDto, SubmitWorkoutSessionDto } from './dto/workout-sessions.dto';
+import {
+  paginatedSessionsWithEffortSchema,
+  PatchWorkoutSessionDto,
+  sessionWithEffortSchema,
+  SubmitWorkoutSessionDto,
+} from './dto/workout-sessions.dto';
 import { WorkoutSessionsService } from './workout-sessions.service';
 
 @ApiTags('Workout Sessions')
@@ -41,8 +46,8 @@ export class WorkoutSessionsController {
 
   @Post('me/workout-sessions')
   @ApiOperation({ summary: 'Submit a completed workout session idempotently' })
-  @ApiResponse({ status: 201, description: 'Session recorded' })
-  @ApiResponse({ status: 200, description: 'Idempotent replay returned existing session' })
+  @ApiResponse({ status: 201, description: 'Session recorded', schema: sessionWithEffortSchema })
+  @ApiResponse({ status: 200, description: 'Idempotent replay returned existing session', schema: sessionWithEffortSchema })
   @ApiResponse({ status: 403, description: 'Trainer-student link revoked while offline' })
   @ApiResponse({ status: 404, description: 'Workout unavailable or not found' })
   @ApiResponse({ status: 409, description: 'Idempotency conflict (different payload for same ID)' })
@@ -58,12 +63,14 @@ export class WorkoutSessionsController {
 
   @Get('me/workout-sessions')
   @ApiOperation({ summary: 'List own recorded workout sessions' })
+  @ApiResponse({ status: 200, schema: paginatedSessionsWithEffortSchema })
   listOwnSessions(@CurrentUser() user: AuthUser, @Query() query: CursorPaginationQueryDto) {
     return this.workoutSessionsService.listOwnSessions(user.id, query);
   }
 
   @Get('me/workout-sessions/:id')
   @ApiOperation({ summary: 'Get details of a specific recorded session' })
+  @ApiResponse({ status: 200, schema: sessionWithEffortSchema })
   getOwnSession(
     @CurrentUser() user: AuthUser,
     @Param('id', new ParseUUIDPipe()) sessionId: string,
@@ -73,7 +80,7 @@ export class WorkoutSessionsController {
 
   @Patch('me/workout-sessions/:id')
   @ApiOperation({ summary: 'Edit startedAt, finishedAt, or feedback within the edit window' })
-  @ApiResponse({ status: 200, description: 'Session updated' })
+  @ApiResponse({ status: 200, description: 'Session updated', schema: sessionWithEffortSchema })
   @ApiResponse({ status: 409, description: 'Edit window expired' })
   patchOwnSession(
     @CurrentUser() user: AuthUser,
@@ -85,7 +92,8 @@ export class WorkoutSessionsController {
 
   @Get('students/:id/workout-sessions')
   @Roles(UserRole.PERSONAL)
-  @ApiOperation({ summary: 'List workout sessions of an actively linked student' })
+  @ApiOperation({ summary: 'List workout sessions of a student with an active or paused link' })
+  @ApiResponse({ status: 200, schema: paginatedSessionsWithEffortSchema })
   listStudentSessions(
     @CurrentUser() user: AuthUser,
     @Param('id', new ParseUUIDPipe()) studentId: string,

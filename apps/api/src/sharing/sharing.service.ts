@@ -1,3 +1,4 @@
+import { MediaService } from '../media/media.service';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode } from '@open-gym/domain';
 import { generateOpaqueToken, sha256Hex } from '../common/crypto/crypto.util';
@@ -13,6 +14,7 @@ export class SharingService {
     private readonly prisma: PrismaService,
     private readonly routinesService: RoutinesService,
     private readonly relationshipsService: RelationshipsService,
+    private readonly mediaService: MediaService,
   ) {}
 
   async createShareLink(authorId: string, routineId: string, dto: CreateShareLinkDto) {
@@ -95,6 +97,20 @@ export class SharingService {
                         name: true,
                         category: true,
                         exerciseType: true,
+                        media: {
+                          orderBy: { position: 'asc' },
+                          where: {
+                            mediaAsset: {
+                              status: 'ACTIVE',
+                              purpose: 'EXERCISE',
+                              source: { not: 'profile_avatar' },
+                              avatarForUsers: { none: {} },
+                            },
+                          },
+                          select: {
+                            mediaAsset: { select: { id: true, mimeType: true, ownerId: true } },
+                          },
+                        },
                       },
                     },
                     plannedSets: {
@@ -141,7 +157,7 @@ export class SharingService {
       }
     }
 
-    // Minimal public projection: intentionally omits authorId, traineeId, emails, names, or private media
+    // Only global or routine author media attached to the exercise may be shared.
     return {
       routineName: routine.name,
       revision: routine.revision,
@@ -158,7 +174,16 @@ export class SharingService {
           exerciseType: we.exercise.exerciseType,
           position: we.position,
           restSeconds: we.restSeconds,
+          groupKey: we.groupKey,
           notes: we.notes,
+          media: we.exercise.media
+            .filter(({ mediaAsset }) =>
+              (mediaAsset.ownerId === null || mediaAsset.ownerId === routine.authorId) &&
+              /^(image|video)\//.test(mediaAsset.mimeType),
+            )
+            .map(({ mediaAsset }) =>
+              this.mediaService.buildPublicExerciseMediaView(mediaAsset, shareLink.expiresAt),
+            ),
           plannedSets: we.plannedSets.map((ps) => ({
             position: ps.position,
             type: ps.type,

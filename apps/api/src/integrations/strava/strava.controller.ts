@@ -11,10 +11,11 @@ import {
   Query,
   Res,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { type AuthUser, CurrentUser } from '../../common/auth/decorators';
 import {
+  ConnectStravaDto,
   DisconnectStravaDto,
   ExternalActivitiesListResponseDto,
   ExternalActivityResponseDto,
@@ -23,6 +24,7 @@ import {
   StravaConnectResponseDto,
   StravaDisconnectResponseDto,
   StravaStatusResponseDto,
+  StravaSyncRateLimitResponseDto,
   StravaSyncResponseDto,
 } from './dto/strava.dto';
 import { StravaActivitiesService } from './strava-activities.service';
@@ -48,9 +50,10 @@ export class StravaController {
 
   @Post('me/integrations/strava/connect')
   @ApiOperation({ summary: 'Start Strava OAuth; returns authorizationUrl' })
+  @ApiBody({ type: ConnectStravaDto, required: false })
   @ApiResponse({ status: 201, type: StravaConnectResponseDto })
-  connect(@CurrentUser() user: AuthUser) {
-    return this.oauth.createConnectUrl(user.id);
+  connect(@CurrentUser() user: AuthUser, @Body() dto: ConnectStravaDto) {
+    return this.oauth.createConnectUrl(user.id, dto?.returnTo ?? 'app');
   }
 
   @Delete('me/integrations/strava')
@@ -67,6 +70,7 @@ export class StravaController {
   @HttpCode(202)
   @ApiOperation({ summary: 'Enqueue manual re-sync (max 1/hour)' })
   @ApiResponse({ status: 202, type: StravaSyncResponseDto })
+  @ApiResponse({ status: 429, type: StravaSyncRateLimitResponseDto })
   async syncNow(@CurrentUser() user: AuthUser) {
     this.oauth.assertConfigured();
     await this.sync.enqueueManualSync(user.id);
@@ -98,8 +102,31 @@ export class StravaController {
   @ApiOperation({ summary: 'Proxy and downsample Strava activity streams (max 500 points)' })
   @ApiResponse({
     status: 200,
-    description: 'Downsampled Strava stream dictionary keyed by stream type',
-    schema: { type: 'object', additionalProperties: true },
+    description: 'Stream dictionary with up to 500 points per series. Missing series are omitted.',
+    schema: {
+      type: 'object',
+      properties: Object.fromEntries(
+        ['time', 'distance', 'heartrate', 'velocity_smooth', 'altitude', 'latlng'].map((key) => [
+          key,
+          {
+            type: 'object',
+            required: ['data'],
+            properties: {
+              data: {
+                type: 'array',
+                maxItems: 500,
+                items: key === 'latlng'
+                  ? { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number' } }
+                  : { type: 'number' },
+              },
+              original_size: { type: 'integer' },
+              resolution: { type: 'string' },
+              series_type: { type: 'string' },
+            },
+          },
+        ]),
+      ),
+    },
   })
   getStreams(
     @CurrentUser() user: AuthUser,

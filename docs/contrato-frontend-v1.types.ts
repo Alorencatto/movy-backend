@@ -59,7 +59,7 @@ export type WorkoutWeekday =
   | 'SUNDAY';
 
 /** Existe no banco, mas não é exposto nas respostas atuais. */
-export type LinkStatus = 'ACTIVE' | 'ENDED';
+export type LinkStatus = 'ACTIVE' | 'INACTIVE' | 'ENDED';
 
 /** Existe no banco, mas não é exposto nas respostas atuais. */
 export type MediaStatus = 'ACTIVE' | 'DELETED';
@@ -213,7 +213,33 @@ export interface ResetPasswordResponse {
 /* Alunos, convites e vínculos                                                */
 /* -------------------------------------------------------------------------- */
 
-export interface StudentListItem {
+export type StudentStatus = 'ACTIVE' | 'INACTIVE';
+export type StudentGoal = 'HYPERTROPHY' | 'WEIGHT_LOSS' | 'CONDITIONING' | 'RUNNING' | 'HEALTH' | 'OTHER';
+export type StudentStatusFilter = StudentStatus | 'ALL';
+
+export interface StudentProfileFields {
+  status: StudentStatus;
+  email: string | null;
+  whatsapp: string | null;
+  birthDate: string | null;
+  goal: StudentGoal | null;
+  goalNotes: string | null;
+}
+
+export interface UpdateStudentRequest {
+  name?: string | null;
+  email?: string | null;
+  whatsapp?: string | null;
+  birthDate?: string | null;
+  goal?: StudentGoal | null;
+  goalNotes?: string | null;
+}
+
+export interface StudentStatusResponse {
+  status: StudentStatus;
+}
+
+export interface StudentListItem extends StudentProfileFields {
   linkId: UUID;
   studentId: UUID;
   name: string;
@@ -239,11 +265,9 @@ export interface StudentListResponse extends PaginatedResponse<StudentListItem> 
   pendingInvitations: PendingInvitation[];
 }
 
-export interface CreateInvitationRequest {
+export interface CreateInvitationRequest extends UpdateStudentRequest {
   /** Inteiro 1–720. Padrão 168 (7 dias). */
   expiresInHours?: number;
-  /** Opcional. Falha de envio não impede criar o convite. */
-  email?: string;
 }
 
 export interface InvitationCreated {
@@ -318,7 +342,7 @@ export interface MediaSignedUrlResponse {
   expiresAt: ISODateString;
 }
 
-export interface StudentSummary {
+export interface StudentSummary extends StudentProfileFields {
   id: UUID;
   name: string;
   linkId: UUID;
@@ -430,14 +454,23 @@ export interface MediaUploadResponse {
   id: UUID;
   mimeType: string;
   byteSize: number;
+  durationSeconds: number | null;
+  width: number | null;
+  height: number | null;
   source: string;
   license: string;
   attribution: string | null;
   createdAt: ISODateString;
 }
 
+export type UploadMediaContentType =
+  | 'image/jpeg' | 'image/png' | 'image/webp' | 'image/heic'
+  | 'video/mp4' | 'video/quicktime'
+  | 'audio/mp4' | 'audio/aac' | 'audio/mpeg';
+
 export interface CreateBlobUploadSessionRequest {
-  contentType: 'image/jpeg' | 'image/png' | 'image/webp' | 'video/mp4';
+  purpose?: MediaPurpose;
+  contentType: UploadMediaContentType;
   source?: string;
   license?: string;
   attribution?: string;
@@ -447,7 +480,7 @@ export interface BlobUploadSessionResponse {
   /** ID determinístico do MediaAsset criado ao concluir o upload no Vercel Blob. */
   mediaId: UUID;
   pathname: string;
-  contentType: 'image/jpeg' | 'image/png' | 'image/webp' | 'video/mp4';
+  contentType: UploadMediaContentType;
   maximumSizeInBytes: number;
   /** Passar em `upload(pathname, file, { handleUploadUrl, access: 'private', clientPayload })`. */
   handleUploadUrl: '/v1/media/blob-upload';
@@ -494,6 +527,7 @@ export interface RoutineExerciseView {
   position: number;
   /** Legacy default; prefer plannedSets[].restSeconds. */
   restSeconds: number | null;
+  groupKey: string | null;
   notes: string | null;
   exercise: {
     id: UUID;
@@ -569,6 +603,7 @@ export interface WorkoutExerciseInput {
   /** 0–3600. Legacy default; prefer plannedSets[].restSeconds. */
   restSeconds?: number | null;
   /** Máx. 1000. */
+  groupKey?: string | null;
   notes?: string | null;
   /** Obrigatório; pode ser []. */
   plannedSets: PlannedSetInput[];
@@ -639,12 +674,15 @@ export interface ApplyRoutineTemplateRequest {
   name?: string;
 }
 
-export interface ActivateRoutineResponse {
+export interface RoutineStatusResponse {
   id: UUID;
-  status: 'ACTIVE';
+  status: RoutineStatus;
+  kind: RoutineKind;
   revision: number;
   updatedAt: ISODateString;
 }
+
+export type ActivateRoutineResponse = RoutineStatusResponse & { status: 'ACTIVE' };
 
 /* -------------------------------------------------------------------------- */
 /* Execução e sessões                                                         */
@@ -663,6 +701,7 @@ export interface AvailableWorkoutItem {
   routineRevision: number;
   authorId: UUID;
   exerciseCount: number;
+  exercises: Array<{ id: UUID; position: number; groupKey: string | null }>;
   /** Segmentos raiz (parentId null). */
   segmentCount: number;
 }
@@ -687,6 +726,7 @@ export interface OfflinePackageExercise {
   exerciseId: UUID;
   position: number;
   restSeconds: number | null;
+  groupKey: string | null;
   notes: string | null;
   exercise: {
     id: UUID;
@@ -743,6 +783,7 @@ export interface PatchWorkoutSessionRequest {
   startedAt?: ISODateString;
   finishedAt?: ISODateString;
   feedback?: string | null;
+  effortRating?: number | null;
   /** Inteiro 30–250, ou null. */
   avgHeartRate?: number | null;
   /** Inteiro 30–250, ou null. */
@@ -774,6 +815,7 @@ export interface SubmitWorkoutSessionRequest {
   finishedAt: ISODateString;
   /** Máx. 2000. */
   feedback?: string | null;
+  effortRating?: number | null;
   /** Inteiro 30–250, ou null. */
   avgHeartRate?: number | null;
   /** Inteiro 30–250, ou null. */
@@ -816,6 +858,7 @@ export interface WorkoutSessionView {
   finishedAt: ISODateString;
   status: WorkoutSessionStatus;
   feedback: string | null;
+  effortRating: number | null;
   avgHeartRate: number | null;
   maxHeartRate: number | null;
   calories: number | null;
@@ -896,14 +939,23 @@ export interface PublicPlannedSet {
   restSeconds: number | null;
 }
 
+export interface PublicExerciseMedia {
+  kind: 'IMAGE' | 'VIDEO';
+  url: string;
+  thumbnailUrl: string | null;
+  expiresAt: ISODateString;
+}
+
 export interface PublicExercise {
   name: string;
   category: string;
   exerciseType: ExerciseType;
   position: number;
   restSeconds: number | null;
+  groupKey: string | null;
   notes: string | null;
   plannedSets: PublicPlannedSet[];
+  media: PublicExerciseMedia[];
 }
 
 export interface PublicWorkoutSegment {
@@ -989,6 +1041,42 @@ export interface DeviceTokenView {
   createdAt: ISODateString;
 }
 
+export type MediaPurpose = 'EXERCISE' | 'CHAT';
+export type ChatAttachmentKind = 'IMAGE' | 'VIDEO' | 'AUDIO';
+
+export interface ChatAttachment {
+  mediaId: UUID;
+  kind: ChatAttachmentKind;
+  mimeType: string;
+  byteSize: number;
+  durationSeconds: number | null;
+  width: number | null;
+  height: number | null;
+  url: string;
+  thumbnailUrl: string | null;
+  expiresAt: ISODateString;
+}
+
+export interface SendChatMessageRequest {
+  body?: string;
+  attachments?: Array<{ mediaId: UUID }>;
+}
+
+export interface DeleteChatMessageResponse {
+  deleted: true;
+}
+
+export interface NotificationPreferences {
+  chat: boolean;
+  treino: boolean;
+  aula: boolean;
+  sessao: boolean;
+  parado: boolean;
+  conta: boolean;
+}
+
+export type UpdateNotificationPreferencesRequest = Partial<NotificationPreferences>;
+
 export interface ChatThreadSummary {
   id: UUID;
   trainerId: UUID;
@@ -1003,6 +1091,8 @@ export interface ChatThreadSummary {
     body: string;
     senderId: UUID;
     createdAt: ISODateString;
+    deletedAt: ISODateString | null;
+    attachmentKind: ChatAttachmentKind | null;
   } | null;
 }
 
@@ -1013,6 +1103,8 @@ export interface ChatMessageView {
   body: string;
   createdAt: ISODateString;
   readAt: ISODateString | null;
+  deletedAt: ISODateString | null;
+  attachments: ChatAttachment[];
 }
 
 export interface MarkChatThreadReadResponse {
@@ -1231,6 +1323,7 @@ export interface SubmitRunSessionRequest {
   startedAt: ISODateString;
   finishedAt: ISODateString;
   feedback?: string | null;
+  effortRating?: number | null;
   distanceMeters: number;
   movingSeconds: number;
   elapsedSeconds: number;
@@ -1290,6 +1383,7 @@ export interface RunSessionView {
   finishedAt: ISODateString;
   status: WorkoutSessionStatus;
   feedback: string | null;
+  effortRating: number | null;
   runDataRemovedAt: ISODateString | null;
   createdAt: ISODateString;
   /** null quando runDataRemovedAt está preenchido ou para personal em fonte STRAVA. */
@@ -1370,3 +1464,50 @@ export interface ExternalActivitiesListResponse {
   total: number;
 }
 
+
+export type AnamnesisActivityLevel = 'SEDENTARY' | 'LIGHT' | 'MODERATE' | 'ACTIVE' | 'VERY_ACTIVE';
+
+export interface ParqAnswers {
+  chestPain: boolean;
+  dizziness: boolean;
+  boneOrJoint: boolean;
+  bloodPressureMeds: boolean;
+  otherReason: boolean;
+}
+
+export interface AnamnesisView {
+  heightCm: number | null;
+  weightKg: number | null;
+  injuries: string | null;
+  conditions: string[];
+  medications: string | null;
+  surgeries: string | null;
+  activityLevel: AnamnesisActivityLevel | null;
+  parqAnswers: ParqAnswers | null;
+  notes: string | null;
+  updatedAt: ISODateString;
+  updatedBy: UUID;
+}
+
+export type SaveAnamnesisRequest = Partial<Omit<AnamnesisView, 'updatedAt' | 'updatedBy'>>;
+
+export interface ConnectStravaRequest {
+  returnTo?: 'app' | 'web';
+}
+
+export interface StudentRunSessionItem {
+  id: UUID;
+  traineeId: UUID;
+  workoutId: UUID | null;
+  workoutNameSnapshot: string;
+  modality: 'RUNNING';
+  startedAt: ISODateString;
+  finishedAt: ISODateString;
+  status: WorkoutSessionStatus;
+  effortRating: number | null;
+  executed: true;
+  source: RunSessionDataView['source'] | null;
+  distanceMeters: number | null;
+  movingSeconds: number | null;
+  avgPaceSecPerKm: number | null;
+}

@@ -13,12 +13,13 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@open-gym/domain';
 import { type AuthUser, CurrentUser, Roles } from '../common/auth/decorators';
-import { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
 import {
   ApplyRoutineTemplateDto,
   CopyRoutineDto,
   CreateRoutineDto,
   ReplaceRoutineDto,
+  ListRoutinesQueryDto,
+  RoutineStatusResponseDto,
 } from './dto/routines.dto';
 import { RoutinesService } from './routines.service';
 
@@ -30,8 +31,14 @@ export class RoutinesController {
 
   @Get('me/routines')
   @ApiOperation({ summary: 'List ASSIGNED routines owned by or assigned to the authenticated user' })
-  listOwn(@CurrentUser() user: AuthUser, @Query() query: CursorPaginationQueryDto) {
+  listOwn(@CurrentUser() user: AuthUser, @Query() query: ListRoutinesQueryDto) {
     return this.routinesService.listOwnRoutines(user.id, query);
+  }
+
+  @Get('routines')
+  @ApiOperation({ summary: 'List authored routines and visible assigned routines' })
+  listRoutines(@CurrentUser() user: AuthUser, @Query() query: ListRoutinesQueryDto) {
+    return this.routinesService.listOwnRoutines(user.id, query, true);
   }
 
   @Post('me/routines')
@@ -44,7 +51,7 @@ export class RoutinesController {
   @Get('me/routine-templates')
   @Roles(UserRole.PERSONAL)
   @ApiOperation({ summary: 'List TEMPLATE routines owned by the authenticated personal' })
-  listTemplates(@CurrentUser() user: AuthUser, @Query() query: CursorPaginationQueryDto) {
+  listTemplates(@CurrentUser() user: AuthUser, @Query() query: ListRoutinesQueryDto) {
     return this.routinesService.listTemplates(user.id, query);
   }
 
@@ -66,7 +73,7 @@ export class RoutinesController {
   listStudentRoutines(
     @CurrentUser() user: AuthUser,
     @Param('id', new ParseUUIDPipe()) studentId: string,
-    @Query() query: CursorPaginationQueryDto,
+    @Query() query: ListRoutinesQueryDto,
   ) {
     return this.routinesService.listStudentRoutines(user.id, studentId, query);
   }
@@ -117,7 +124,22 @@ export class RoutinesController {
   @Post('routines/:id/activate')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Activate ASSIGNED routine for its trainee' })
+  @ApiResponse({ status: 200, type: RoutineStatusResponseDto })
   activateRoutine(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.routinesService.activateRoutine(user.id, id);
+  }
+
+  @Post('routines/:id/archive')
+  @HttpCode(HttpStatus.OK)
+  @ApiResponse({ status: 200, type: RoutineStatusResponseDto })
+  archiveRoutine(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.routinesService.setArchived(user.id, id, true);
+  }
+
+  @Post('routines/:id/unarchive')
+  @HttpCode(HttpStatus.OK)
+  @ApiResponse({ status: 200, type: RoutineStatusResponseDto })
+  unarchiveRoutine(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.routinesService.setArchived(user.id, id, false);
   }
 }

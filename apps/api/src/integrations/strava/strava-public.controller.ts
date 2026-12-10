@@ -10,7 +10,7 @@ import {
   Res,
   UnauthorizedException,
 } from '@nestjs/common';
-import { ApiExcludeController } from '@nestjs/swagger';
+import { ApiExcludeEndpoint, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { timingSafeEqual } from 'node:crypto';
 import type { Response } from 'express';
 import { Public } from '../../common/auth/decorators';
@@ -18,7 +18,7 @@ import { StravaOauthService } from './strava-oauth.service';
 import { StravaSyncService } from './strava-sync.service';
 import { StravaWebhookService } from './strava-webhook.service';
 
-@ApiExcludeController()
+@ApiTags('Strava')
 @Controller()
 export class StravaPublicController {
   constructor(
@@ -30,6 +30,19 @@ export class StravaPublicController {
   @Public()
   @Get('integrations/strava/callback')
   @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary: 'Finish Strava OAuth and redirect to the app or web dashboard',
+    security: [],
+  })
+  @ApiQuery({ name: 'code', required: false, type: String })
+  @ApiQuery({ name: 'state', required: true, type: String })
+  @ApiQuery({ name: 'scope', required: false, type: String })
+  @ApiQuery({ name: 'error', required: false, type: String })
+  @ApiResponse({
+    status: 302,
+    description: 'Redirect with status=ok or status=erro and a motivo query parameter',
+    headers: { Location: { schema: { type: 'string', format: 'uri' } } },
+  })
   async callback(
     @Query('code') code: string | undefined,
     @Query('state') state: string | undefined,
@@ -38,12 +51,11 @@ export class StravaPublicController {
     @Res() res: Response,
   ) {
     const result = await this.oauth.handleCallback({ code, state, scope, error });
-    const base = this.oauth.getRedirectBase();
-    const sep = base.includes('?') ? '&' : '?';
-    return res.redirect(302, `${base}${sep}status=${result.status}`);
+    return res.redirect(302, this.oauth.getCallbackRedirect(result));
   }
 
   @Public()
+  @ApiExcludeEndpoint()
   @Get('integrations/strava/webhook')
   verifyWebhook(
     @Query('hub.mode') mode: string | undefined,
@@ -58,6 +70,7 @@ export class StravaPublicController {
   }
 
   @Public()
+  @ApiExcludeEndpoint()
   @Post('integrations/strava/webhook')
   @HttpCode(200)
   async receiveWebhook(@Body() body: Record<string, unknown>) {
@@ -66,6 +79,7 @@ export class StravaPublicController {
   }
 
   @Public()
+  @ApiExcludeEndpoint()
   @Post('internal/strava/worker')
   @HttpCode(200)
   async worker(

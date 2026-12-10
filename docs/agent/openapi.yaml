@@ -25,6 +25,58 @@ tags:
   - name: Health Metrics
   - name: Notifications
 paths:
+  /v1/me/notification-preferences:
+    get:
+      operationId: NotificationsController_getPreferences
+      parameters: []
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationPreferencesDto"
+      security:
+        - bearer: []
+      tags:
+        - Notifications
+    patch:
+      operationId: NotificationsController_updatePreferences
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NotificationPreferencesDto"
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationPreferencesDto"
+      security:
+        - bearer: []
+      tags:
+        - Notifications
+  /v1/internal/notifications/tick:
+    get:
+      operationId: NotificationsController_tick
+      parameters:
+        - name: authorization
+          required: true
+          in: header
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: Dispatch queued notifications; requires configured CRON_SECRET
+      tags:
+        - Notifications
   /v1/me/device-tokens:
     post:
       operationId: NotificationsController_upsertDeviceToken
@@ -337,6 +389,12 @@ paths:
                 file:
                   type: string
                   format: binary
+                purpose:
+                  type: string
+                  enum:
+                    - EXERCISE
+                    - CHAT
+                  default: EXERCISE
                 source:
                   type: string
                 license:
@@ -520,12 +578,26 @@ paths:
           description: Opaque pagination cursor
           schema:
             type: string
+        - name: status
+          required: false
+          in: query
+          schema:
+            default: ACTIVE
+            type: string
+            enum:
+              - ACTIVE
+              - INACTIVE
+              - ALL
       responses:
         200:
-          description: Paginated active students and pending invitations
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListStudentsResponseDto"
       security:
         - bearer: []
-      summary: List active linked students and pending invitations
+      summary: List linked students by status and pending invitations
       tags:
         - Relationships
   /v1/invitations:
@@ -619,12 +691,90 @@ paths:
             type: string
       responses:
         200:
-          description: Minimal student summary
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudentDetailDto"
         404:
-          description: Student not found or link inactive
+          description: Student not found or link ended
       security:
         - bearer: []
-      summary: Get minimal profile of an actively linked student
+      summary: "Get the trainer-managed profile of a linked student"
+      tags:
+        - Relationships
+    patch:
+      operationId: RelationshipsController_updateStudent
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateStudentDto"
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudentDetailDto"
+        404:
+          description: Student not found or link ended
+      security:
+        - bearer: []
+      summary: "Update the trainer-managed student profile"
+      tags:
+        - Relationships
+  /v1/students/{id}/deactivate:
+    post:
+      operationId: RelationshipsController_deactivateStudent
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudentStatusDto"
+        404:
+          description: Student not found or link ended
+      security:
+        - bearer: []
+      summary: Pause a student link while preserving its history
+      tags:
+        - Relationships
+  /v1/students/{id}/activate:
+    post:
+      operationId: RelationshipsController_activateStudent
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StudentStatusDto"
+        404:
+          description: Student not found or link ended
+      security:
+        - bearer: []
+      summary: Reactivate a paused student link
       tags:
         - Relationships
   /v1/students/{id}/link:
@@ -641,7 +791,7 @@ paths:
           description: Link ended
       security:
         - bearer: []
-      summary: "End active trainer-student link (trainer or student)"
+      summary: "End trainer-student link (trainer or student)"
       tags:
         - Relationships
   /v1/me/calendar:
@@ -909,7 +1059,7 @@ paths:
         - name: q
           required: false
           in: query
-          description: Search by name or instructions
+          description: "Search by name or instructions, ignoring case and accents"
           schema:
             type: string
         - name: category
@@ -1026,6 +1176,15 @@ paths:
           description: Opaque pagination cursor
           schema:
             type: string
+        - name: status
+          required: false
+          in: query
+          schema:
+            type: string
+            enum:
+              - DRAFT
+              - ACTIVE
+              - ARCHIVED
       responses:
         200:
           description: ''
@@ -1055,6 +1214,41 @@ paths:
       summary: "Create a self-authored ASSIGNED routine"
       tags:
         - Routines
+  /v1/routines:
+    get:
+      operationId: RoutinesController_listRoutines
+      parameters:
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: cursor
+          required: false
+          in: query
+          description: Opaque pagination cursor
+          schema:
+            type: string
+        - name: status
+          required: false
+          in: query
+          schema:
+            type: string
+            enum:
+              - DRAFT
+              - ACTIVE
+              - ARCHIVED
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: List authored routines and visible assigned routines
+      tags:
+        - Routines
   /v1/me/routine-templates:
     get:
       operationId: RoutinesController_listTemplates
@@ -1073,6 +1267,15 @@ paths:
           description: Opaque pagination cursor
           schema:
             type: string
+        - name: status
+          required: false
+          in: query
+          schema:
+            type: string
+            enum:
+              - DRAFT
+              - ACTIVE
+              - ARCHIVED
       responses:
         200:
           description: ''
@@ -1131,6 +1334,15 @@ paths:
           description: Opaque pagination cursor
           schema:
             type: string
+        - name: status
+          required: false
+          in: query
+          schema:
+            type: string
+            enum:
+              - DRAFT
+              - ACTIVE
+              - ARCHIVED
       responses:
         200:
           description: ''
@@ -1262,6 +1474,46 @@ paths:
       summary: Activate ASSIGNED routine for its trainee
       tags:
         - Routines
+  /v1/routines/{id}/archive:
+    post:
+      operationId: RoutinesController_archiveRoutine
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutineStatusResponseDto"
+      security:
+        - bearer: []
+      tags:
+        - Routines
+  /v1/routines/{id}/unarchive:
+    post:
+      operationId: RoutinesController_unarchiveRoutine
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutineStatusResponseDto"
+      security:
+        - bearer: []
+      tags:
+        - Routines
   /v1/me/workouts:
     get:
       operationId: WorkoutSessionsController_listAvailableWorkouts
@@ -1322,8 +1574,42 @@ paths:
       responses:
         200:
           description: Idempotent replay returned existing session
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - effortRating
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  effortRating:
+                    type: integer
+                    minimum: 1
+                    maximum: 10
+                    nullable: true
+                additionalProperties: true
         201:
           description: Session recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - effortRating
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  effortRating:
+                    type: integer
+                    minimum: 1
+                    maximum: 10
+                    nullable: true
+                additionalProperties: true
         403:
           description: "Trainer-student link revoked while offline"
         404:
@@ -1355,6 +1641,34 @@ paths:
       responses:
         200:
           description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                  - nextCursor
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - id
+                        - effortRating
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        effortRating:
+                          type: integer
+                          minimum: 1
+                          maximum: 10
+                          nullable: true
+                      additionalProperties: true
+                  nextCursor:
+                    type: string
+                    nullable: true
       security:
         - bearer: []
       summary: List own recorded workout sessions
@@ -1372,6 +1686,23 @@ paths:
       responses:
         200:
           description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - effortRating
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  effortRating:
+                    type: integer
+                    minimum: 1
+                    maximum: 10
+                    nullable: true
+                additionalProperties: true
       security:
         - bearer: []
       summary: Get details of a specific recorded session
@@ -1394,6 +1725,23 @@ paths:
       responses:
         200:
           description: Session updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - effortRating
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  effortRating:
+                    type: integer
+                    minimum: 1
+                    maximum: 10
+                    nullable: true
+                additionalProperties: true
         409:
           description: Edit window expired
       security:
@@ -1427,9 +1775,37 @@ paths:
       responses:
         200:
           description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                  - nextCursor
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - id
+                        - effortRating
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        effortRating:
+                          type: integer
+                          minimum: 1
+                          maximum: 10
+                          nullable: true
+                      additionalProperties: true
+                  nextCursor:
+                    type: string
+                    nullable: true
       security:
         - bearer: []
-      summary: List workout sessions of an actively linked student
+      summary: List workout sessions of a student with an active or paused link
       tags:
         - Workout Sessions
   /v1/me/exercises/{id}/history:
@@ -1563,8 +1939,44 @@ paths:
             schema:
               $ref: "#/components/schemas/SubmitRunSessionDto"
       responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - effortRating
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  effortRating:
+                    type: integer
+                    minimum: 1
+                    maximum: 10
+                    nullable: true
+                additionalProperties: true
         201:
           description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - effortRating
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  effortRating:
+                    type: integer
+                    minimum: 1
+                    maximum: 10
+                    nullable: true
+                additionalProperties: true
       security:
         - bearer: []
       summary: Submit a completed run session (APP or MANUAL)
@@ -1582,6 +1994,23 @@ paths:
       responses:
         200:
           description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - effortRating
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  effortRating:
+                    type: integer
+                    minimum: 1
+                    maximum: 10
+                    nullable: true
+                additionalProperties: true
       security:
         - bearer: []
       summary: Get own run session details
@@ -1599,6 +2028,30 @@ paths:
       responses:
         200:
           description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - id
+                        - effortRating
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        effortRating:
+                          type: integer
+                          minimum: 1
+                          maximum: 10
+                          nullable: true
+                      additionalProperties: true
       security:
         - bearer: []
       summary: "List student run sessions (excludes STRAVA-sourced metrics)"
@@ -1621,6 +2074,23 @@ paths:
       responses:
         200:
           description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - effortRating
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  effortRating:
+                    type: integer
+                    minimum: 1
+                    maximum: 10
+                    nullable: true
+                additionalProperties: true
       security:
         - bearer: []
       summary: "Get student run session detail (same shape as GET /me/run-sessions/:id; omits metrics when source is STRAVA)"
@@ -1667,6 +2137,12 @@ paths:
     post:
       operationId: StravaController_connect
       parameters: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectStravaDto"
       responses:
         201:
           description: ''
@@ -1690,6 +2166,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/StravaSyncResponseDto"
+        429:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StravaSyncRateLimitResponseDto"
       security:
         - bearer: []
       summary: "Enqueue manual re-sync (max 1/hour)"
@@ -1782,12 +2264,112 @@ paths:
             type: string
       responses:
         200:
-          description: Downsampled Strava stream dictionary keyed by stream type
+          description: Stream dictionary with up to 500 points per series. Missing series are omitted.
           content:
             application/json:
               schema:
                 type: object
-                additionalProperties: true
+                properties:
+                  time:
+                    type: object
+                    required:
+                      - data
+                    properties:
+                      data:
+                        type: array
+                        maxItems: 500
+                        items:
+                          type: number
+                      original_size:
+                        type: integer
+                      resolution:
+                        type: string
+                      series_type:
+                        type: string
+                  distance:
+                    type: object
+                    required:
+                      - data
+                    properties:
+                      data:
+                        type: array
+                        maxItems: 500
+                        items:
+                          type: number
+                      original_size:
+                        type: integer
+                      resolution:
+                        type: string
+                      series_type:
+                        type: string
+                  heartrate:
+                    type: object
+                    required:
+                      - data
+                    properties:
+                      data:
+                        type: array
+                        maxItems: 500
+                        items:
+                          type: number
+                      original_size:
+                        type: integer
+                      resolution:
+                        type: string
+                      series_type:
+                        type: string
+                  velocity_smooth:
+                    type: object
+                    required:
+                      - data
+                    properties:
+                      data:
+                        type: array
+                        maxItems: 500
+                        items:
+                          type: number
+                      original_size:
+                        type: integer
+                      resolution:
+                        type: string
+                      series_type:
+                        type: string
+                  altitude:
+                    type: object
+                    required:
+                      - data
+                    properties:
+                      data:
+                        type: array
+                        maxItems: 500
+                        items:
+                          type: number
+                      original_size:
+                        type: integer
+                      resolution:
+                        type: string
+                      series_type:
+                        type: string
+                  latlng:
+                    type: object
+                    required:
+                      - data
+                    properties:
+                      data:
+                        type: array
+                        maxItems: 500
+                        items:
+                          type: array
+                          minItems: 2
+                          maxItems: 2
+                          items:
+                            type: number
+                      original_size:
+                        type: integer
+                      resolution:
+                        type: string
+                      series_type:
+                        type: string
       security:
         - bearer: []
       summary: Proxy and downsample Strava activity streams (max 500 points)
@@ -1882,6 +2464,42 @@ paths:
       summary: Register an external activity as a free run session
       tags:
         - Strava
+  /v1/integrations/strava/callback:
+    get:
+      operationId: StravaPublicController_callback
+      parameters:
+        - name: error
+          required: false
+          in: query
+          schema:
+            type: string
+        - name: scope
+          required: false
+          in: query
+          schema:
+            type: string
+        - name: state
+          required: true
+          in: query
+          schema:
+            type: string
+        - name: code
+          required: false
+          in: query
+          schema:
+            type: string
+      responses:
+        302:
+          description: Redirect with status=ok or status=erro and a motivo query parameter
+          headers:
+            Location:
+              schema:
+                type: string
+                format: uri
+      security: []
+      summary: Finish Strava OAuth and redirect to the app or web dashboard
+      tags:
+        - Strava
   /v1/routines/{id}/share-links:
     post:
       operationId: SharingController_createShareLink
@@ -1955,6 +2573,10 @@ paths:
       responses:
         200:
           description: Chat threads
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatThreadsResponseDto"
       security:
         - bearer: []
       summary: List chat threads for the authenticated user
@@ -1974,7 +2596,7 @@ paths:
           description: Chat thread ready
       security:
         - bearer: []
-      summary: Open or get chat thread for an active student link
+      summary: Open or get chat thread for an active or paused student link
       tags:
         - Chat
   /v1/me/trainers/{id}/chat/thread:
@@ -1991,7 +2613,7 @@ paths:
           description: Chat thread ready
       security:
         - bearer: []
-      summary: Open or get chat thread with an active trainer
+      summary: Open or get chat thread with a linked trainer
       tags:
         - Chat
   /v1/chat/threads/{id}/messages:
@@ -2020,6 +2642,10 @@ paths:
       responses:
         200:
           description: Paginated messages
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatMessagesPageDto"
       security:
         - bearer: []
       summary: List messages in a chat thread
@@ -2042,9 +2668,43 @@ paths:
       responses:
         201:
           description: Message created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatMessageDto"
       security:
         - bearer: []
       summary: Send a chat message
+      tags:
+        - Chat
+  /v1/chat/threads/{threadId}/messages/{messageId}:
+    delete:
+      operationId: ChatController_deleteMessage
+      parameters:
+        - name: threadId
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: messageId
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteChatMessageDto"
+        403:
+          description: Deletion window expired
+        404:
+          description: Message not found or not yours
+      security:
+        - bearer: []
+      summary: Delete your message and its attachments within 24 hours
       tags:
         - Chat
   /v1/chat/threads/{id}/read:
@@ -2293,6 +2953,104 @@ paths:
       summary: Summarize health metrics for a linked student session
       tags:
         - Health Metrics
+  /v1/me/anamnesis:
+    get:
+      operationId: AnamnesisController_getMine
+      parameters: []
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/AnamnesisResponseDto"
+                  - type: object
+                    nullable: true
+                    enum:
+                      - null
+      security:
+        - bearer: []
+      summary: "Get the authenticated student's latest questionnaire"
+      tags:
+        - Anamnesis
+    put:
+      operationId: AnamnesisController_saveMine
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveAnamnesisDto"
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnamnesisResponseDto"
+      security:
+        - bearer: []
+      summary: "Save a new version of the authenticated student's questionnaire"
+      tags:
+        - Anamnesis
+  /v1/students/{id}/anamnesis:
+    get:
+      operationId: AnamnesisController_getStudent
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/AnamnesisResponseDto"
+                  - type: object
+                    nullable: true
+                    enum:
+                      - null
+        404:
+          description: Student not found or link inactive
+      security:
+        - bearer: []
+      summary: Get the latest questionnaire of an actively linked student
+      tags:
+        - Anamnesis
+    put:
+      operationId: AnamnesisController_saveStudent
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveAnamnesisDto"
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnamnesisResponseDto"
+        404:
+          description: Student not found or link inactive
+      security:
+        - bearer: []
+      summary: Save a new questionnaire version for an actively linked student
+      tags:
+        - Anamnesis
 components:
   securitySchemes:
     bearer:
@@ -2306,6 +3064,27 @@ components:
       name: "X-Dev-User-Id"
       description: "UUID de usuário existente para impersonação em AUTH_DISABLED=true. Sem header usa dev@opengym.local."
   schemas:
+    NotificationPreferencesDto:
+      type: object
+      properties:
+        chat:
+          type: boolean
+          default: true
+        treino:
+          type: boolean
+          default: true
+        aula:
+          type: boolean
+          default: true
+        sessao:
+          type: boolean
+          default: true
+        parado:
+          type: boolean
+          default: false
+        conta:
+          type: boolean
+          default: true
     UpsertDeviceTokenDto:
       type: object
       properties:
@@ -2538,6 +3317,15 @@ components:
         createdAt:
           type: string
           format: "date-time"
+        durationSeconds:
+          type: number
+          nullable: true
+        width:
+          type: number
+          nullable: true
+        height:
+          type: number
+          nullable: true
       required:
         - id
         - mimeType
@@ -2548,6 +3336,12 @@ components:
     CreateBlobUploadSessionDto:
       type: object
       properties:
+        purpose:
+          type: string
+          enum:
+            - EXERCISE
+            - CHAT
+          default: EXERCISE
         source:
           type: string
           example: user_upload
@@ -2566,7 +3360,12 @@ components:
             - image/jpeg
             - image/png
             - image/webp
+            - image/heic
             - video/mp4
+            - video/quicktime
+            - audio/mp4
+            - audio/aac
+            - audio/mpeg
           example: image/jpeg
       required:
         - contentType
@@ -2586,7 +3385,12 @@ components:
             - image/jpeg
             - image/png
             - image/webp
+            - image/heic
             - video/mp4
+            - video/quicktime
+            - audio/mp4
+            - audio/aac
+            - audio/mpeg
         maximumSizeInBytes:
           type: number
           example: 104857600
@@ -2609,18 +3413,188 @@ components:
         - handleUploadUrl
         - access
         - clientPayload
+    StudentAvatarDto:
+      type: object
+      properties:
+        mediaId:
+          type: string
+          format: uuid
+        mimeType:
+          type: string
+        path:
+          type: string
+        url:
+          type: string
+        expiresAt:
+          type: string
+          format: "date-time"
+      required:
+        - mediaId
+        - mimeType
+        - path
+        - url
+        - expiresAt
+    StudentListItemDto:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - INACTIVE
+        linkId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          nullable: true
+          format: email
+        whatsapp:
+          type: string
+          nullable: true
+        birthDate:
+          type: string
+          nullable: true
+          format: date
+        goal:
+          type: string
+          enum:
+            - HYPERTROPHY
+            - WEIGHT_LOSS
+            - CONDITIONING
+            - RUNNING
+            - HEALTH
+            - OTHER
+          nullable: true
+        goalNotes:
+          type: string
+          nullable: true
+        lastWorkoutAt:
+          type: string
+          format: "date-time"
+          nullable: true
+        daysSinceLastWorkout:
+          type: number
+          nullable: true
+        avatar:
+          nullable: true
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/StudentAvatarDto"
+        studentId:
+          type: string
+          format: uuid
+        acceptedAt:
+          type: string
+          format: "date-time"
+      required:
+        - status
+        - linkId
+        - name
+        - email
+        - whatsapp
+        - birthDate
+        - goal
+        - goalNotes
+        - lastWorkoutAt
+        - daysSinceLastWorkout
+        - avatar
+        - studentId
+        - acceptedAt
+    PendingInvitationDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        expiresAt:
+          type: string
+          format: "date-time"
+        createdAt:
+          type: string
+          format: "date-time"
+        inviteeEmail:
+          type: string
+          format: email
+          nullable: true
+        emailDeliveryStatus:
+          type: string
+          enum:
+            - SKIPPED
+            - PENDING
+            - SENT
+            - FAILED
+        lastEmailSentAt:
+          type: string
+          format: "date-time"
+          nullable: true
+      required:
+        - id
+        - expiresAt
+        - createdAt
+        - inviteeEmail
+        - emailDeliveryStatus
+        - lastEmailSentAt
+    ListStudentsResponseDto:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/StudentListItemDto"
+        nextCursor:
+          type: string
+          nullable: true
+        pendingInvitations:
+          type: array
+          items:
+            $ref: "#/components/schemas/PendingInvitationDto"
+      required:
+        - items
+        - nextCursor
+        - pendingInvitations
     CreateInvitationDto:
       type: object
       properties:
+        name:
+          type: object
+          nullable: true
+          minLength: 1
+          maxLength: 150
+        whatsapp:
+          type: object
+          nullable: true
+          example: +5511999998888
+        birthDate:
+          type: string
+          format: date
+          nullable: true
+        goal:
+          type: string
+          enum:
+            - HYPERTROPHY
+            - WEIGHT_LOSS
+            - CONDITIONING
+            - RUNNING
+            - HEALTH
+            - OTHER
+          nullable: true
+        goalNotes:
+          type: object
+          nullable: true
+          maxLength: 1000
+        email:
+          type: object
+          nullable: true
+          description: "Trainer-managed contact e-mail; does not change the student login."
+          example: "aluno@example.com"
         expiresInHours:
           type: number
           description: Invitation validity duration in hours (1 to 720)
           minimum: 1
           maximum: 720
-        email:
-          type: string
-          description: "Optional invitee e-mail. Delivery failure does not block invitation creation."
-          example: "aluno@example.com"
     AcceptInvitationDto:
       type: object
       properties:
@@ -2636,6 +3610,120 @@ components:
           type: string
           description: Required when the invitation has no inviteeEmail yet
           example: "aluno@example.com"
+    StudentDetailDto:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - INACTIVE
+        linkId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          nullable: true
+          format: email
+        whatsapp:
+          type: string
+          nullable: true
+        birthDate:
+          type: string
+          nullable: true
+          format: date
+        goal:
+          type: string
+          enum:
+            - HYPERTROPHY
+            - WEIGHT_LOSS
+            - CONDITIONING
+            - RUNNING
+            - HEALTH
+            - OTHER
+          nullable: true
+        goalNotes:
+          type: string
+          nullable: true
+        lastWorkoutAt:
+          type: string
+          format: "date-time"
+          nullable: true
+        daysSinceLastWorkout:
+          type: number
+          nullable: true
+        avatar:
+          nullable: true
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/StudentAvatarDto"
+        id:
+          type: string
+          format: uuid
+        linkedAt:
+          type: string
+          format: "date-time"
+      required:
+        - status
+        - linkId
+        - name
+        - email
+        - whatsapp
+        - birthDate
+        - goal
+        - goalNotes
+        - lastWorkoutAt
+        - daysSinceLastWorkout
+        - avatar
+        - id
+        - linkedAt
+    UpdateStudentDto:
+      type: object
+      properties:
+        name:
+          type: object
+          nullable: true
+          minLength: 1
+          maxLength: 150
+        whatsapp:
+          type: object
+          nullable: true
+          example: +5511999998888
+        birthDate:
+          type: string
+          format: date
+          nullable: true
+        goal:
+          type: string
+          enum:
+            - HYPERTROPHY
+            - WEIGHT_LOSS
+            - CONDITIONING
+            - RUNNING
+            - HEALTH
+            - OTHER
+          nullable: true
+        goalNotes:
+          type: object
+          nullable: true
+          maxLength: 1000
+        email:
+          type: object
+          nullable: true
+          description: "Trainer-managed contact e-mail; does not change the student login."
+          example: "aluno@example.com"
+    StudentStatusDto:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - INACTIVE
+      required:
+        - status
     CreateInPersonClassDto:
       type: object
       properties:
@@ -2856,6 +3944,11 @@ components:
           example: 90
           minimum: 0
           description: "Legacy default rest for the exercise. Prefer plannedSets[].restSeconds for per-set rest."
+        groupKey:
+          type: string
+          maxLength: 16
+          nullable: true
+          description: Consecutive exercises with the same key form a group. Rest follows the last exercise.
         notes:
           type: object
           example: Controlar a fase excêntrica.
@@ -3045,6 +4138,34 @@ components:
           type: string
           minLength: 2
           maxLength: 150
+    RoutineStatusResponseDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - DRAFT
+            - ACTIVE
+            - ARCHIVED
+        kind:
+          type: string
+          enum:
+            - ASSIGNED
+            - TEMPLATE
+        revision:
+          type: number
+        updatedAt:
+          type: string
+          format: "date-time"
+      required:
+        - id
+        - status
+        - kind
+        - revision
+        - updatedAt
     SubmitSessionSetDto:
       type: object
       properties:
@@ -3149,6 +4270,11 @@ components:
           type: object
           example: Treino concluído
           nullable: true
+        effortRating:
+          type: integer
+          minimum: 1
+          maximum: 10
+          nullable: true
         avgHeartRate:
           type: object
           example: 128
@@ -3191,6 +4317,11 @@ components:
         feedback:
           type: object
           example: Ajuste de horário
+          nullable: true
+        effortRating:
+          type: integer
+          minimum: 1
+          maximum: 10
           nullable: true
         avgHeartRate:
           type: object
@@ -3302,6 +4433,11 @@ components:
         feedback:
           type: object
           nullable: true
+        effortRating:
+          type: integer
+          minimum: 1
+          maximum: 10
+          nullable: true
         distanceMeters:
           type: number
           example: 5000
@@ -3359,17 +4495,17 @@ components:
         connected:
           type: boolean
         athleteId:
-          type: object
+          type: string
           nullable: true
         scope:
-          type: object
+          type: string
           nullable: true
         connectedAt:
-          type: object
+          type: string
           format: "date-time"
           nullable: true
         lastSyncAt:
-          type: object
+          type: string
           format: "date-time"
           nullable: true
         status:
@@ -3382,7 +4518,20 @@ components:
             - ERROR
       required:
         - connected
+        - athleteId
+        - scope
+        - connectedAt
+        - lastSyncAt
         - status
+    ConnectStravaDto:
+      type: object
+      properties:
+        returnTo:
+          type: string
+          enum:
+            - app
+            - web
+          default: app
     StravaConnectResponseDto:
       type: object
       properties:
@@ -3418,6 +4567,66 @@ components:
           example: true
       required:
         - enqueued
+    StravaSyncRateLimitDetailsDto:
+      type: object
+      properties:
+        retryAfterSeconds:
+          type: integer
+          minimum: 1
+          example: 1740
+      required:
+        - retryAfterSeconds
+    StravaSyncRateLimitErrorDto:
+      type: object
+      properties:
+        code:
+          type: string
+          enum:
+            - RATE_LIMIT_EXCEEDED
+        message:
+          type: string
+        requestId:
+          type: string
+        details:
+          description: Present when the hourly sync cooldown is active
+          allOf:
+            - $ref: "#/components/schemas/StravaSyncRateLimitDetailsDto"
+      required:
+        - code
+        - message
+        - requestId
+    StravaSyncRateLimitResponseDto:
+      type: object
+      properties:
+        error:
+          $ref: "#/components/schemas/StravaSyncRateLimitErrorDto"
+      required:
+        - error
+    ExternalActivitySplitDto:
+      type: object
+      properties:
+        distance:
+          type: integer
+        elapsedTime:
+          type: integer
+        movingTime:
+          type: integer
+        paceSecPerKm:
+          type: integer
+          nullable: true
+        avgHr:
+          type: integer
+          nullable: true
+        elevationDiff:
+          type: integer
+          nullable: true
+      required:
+        - distance
+        - elapsedTime
+        - movingTime
+        - paceSecPerKm
+        - avgHr
+        - elevationDiff
     ExternalActivityResponseDto:
       type: object
       properties:
@@ -3444,26 +4653,26 @@ components:
         distanceMeters:
           type: number
         elevationGainM:
-          type: object
+          type: number
           nullable: true
         avgSpeedMps:
-          type: object
+          type: number
           nullable: true
         avgHeartRate:
-          type: object
+          type: number
           nullable: true
         maxHeartRate:
-          type: object
+          type: number
           nullable: true
         calories:
-          type: object
+          type: number
           nullable: true
         isManual:
           type: boolean
         splits:
           type: array
           items:
-            type: object
+            $ref: "#/components/schemas/ExternalActivitySplitDto"
         matchStatus:
           type: string
           enum:
@@ -3472,10 +4681,10 @@ components:
             - MATCHED
             - IGNORED
         matchConfidence:
-          type: object
+          type: number
           nullable: true
         matchedSessionId:
-          type: object
+          type: string
           format: uuid
           nullable: true
         fetchedAt:
@@ -3494,9 +4703,16 @@ components:
         - elapsedSeconds
         - movingSeconds
         - distanceMeters
+        - elevationGainM
+        - avgSpeedMps
+        - avgHeartRate
+        - maxHeartRate
+        - calories
         - isManual
         - splits
         - matchStatus
+        - matchConfidence
+        - matchedSessionId
         - fetchedAt
         - attribution
     ExternalActivitiesListResponseDto:
@@ -3533,6 +4749,27 @@ components:
           description: Optional link validity in hours (1 to 8760)
           minimum: 1
           maximum: 8760
+    PublicExerciseMediaDto:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum:
+            - IMAGE
+            - VIDEO
+        url:
+          type: string
+        thumbnailUrl:
+          type: string
+          nullable: true
+        expiresAt:
+          type: string
+          format: "date-time"
+      required:
+        - kind
+        - url
+        - thumbnailUrl
+        - expiresAt
     PublicPlannedSetResponseDto:
       type: object
       properties:
@@ -3578,6 +4815,14 @@ components:
         restSeconds:
           type: object
           nullable: true
+        groupKey:
+          type: string
+          nullable: true
+          maxLength: 16
+        media:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicExerciseMediaDto"
         notes:
           type: object
           nullable: true
@@ -3590,6 +4835,8 @@ components:
         - category
         - exerciseType
         - position
+        - groupKey
+        - media
         - plannedSets
     PublicWorkoutSegmentResponseDto:
       type: object
@@ -3681,6 +4928,200 @@ components:
         - routineName
         - revision
         - workouts
+    ChatParticipantDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+      required:
+        - id
+        - name
+    ChatLastMessageDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        senderId:
+          type: string
+          format: uuid
+        body:
+          type: string
+        createdAt:
+          type: string
+          format: "date-time"
+        deletedAt:
+          type: string
+          format: "date-time"
+          nullable: true
+        attachmentKind:
+          type: string
+          enum:
+            - IMAGE
+            - VIDEO
+            - AUDIO
+          nullable: true
+      required:
+        - id
+        - senderId
+        - body
+        - createdAt
+        - deletedAt
+        - attachmentKind
+    ChatThreadSummaryDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        trainerId:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+        trainer:
+          $ref: "#/components/schemas/ChatParticipantDto"
+        student:
+          $ref: "#/components/schemas/ChatParticipantDto"
+        createdAt:
+          type: string
+          format: "date-time"
+        updatedAt:
+          type: string
+          format: "date-time"
+        unreadCount:
+          type: number
+        lastMessage:
+          nullable: true
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/ChatLastMessageDto"
+      required:
+        - id
+        - trainerId
+        - studentId
+        - trainer
+        - student
+        - createdAt
+        - updatedAt
+        - unreadCount
+        - lastMessage
+    ChatThreadsResponseDto:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatThreadSummaryDto"
+      required:
+        - items
+    ChatAttachmentDto:
+      type: object
+      properties:
+        mediaId:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum:
+            - IMAGE
+            - VIDEO
+            - AUDIO
+        mimeType:
+          type: string
+        byteSize:
+          type: number
+        durationSeconds:
+          type: number
+          nullable: true
+        width:
+          type: number
+          nullable: true
+        height:
+          type: number
+          nullable: true
+        url:
+          type: string
+        thumbnailUrl:
+          type: string
+          nullable: true
+        expiresAt:
+          type: string
+          format: "date-time"
+      required:
+        - mediaId
+        - kind
+        - mimeType
+        - byteSize
+        - durationSeconds
+        - width
+        - height
+        - url
+        - thumbnailUrl
+        - expiresAt
+    ChatMessageDto:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        threadId:
+          type: string
+          format: uuid
+        senderId:
+          type: string
+          format: uuid
+        body:
+          type: string
+        createdAt:
+          type: string
+          format: "date-time"
+        readAt:
+          type: string
+          format: "date-time"
+          nullable: true
+        deletedAt:
+          type: string
+          format: "date-time"
+          nullable: true
+        attachments:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatAttachmentDto"
+      required:
+        - id
+        - threadId
+        - senderId
+        - body
+        - createdAt
+        - readAt
+        - deletedAt
+        - attachments
+    ChatMessagesPageDto:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatMessageDto"
+        nextCursor:
+          type: string
+          nullable: true
+      required:
+        - items
+        - nextCursor
+    SendChatAttachmentDto:
+      type: object
+      properties:
+        mediaId:
+          type: string
+          format: uuid
+      required:
+        - mediaId
     SendChatMessageDto:
       type: object
       properties:
@@ -3688,8 +5129,19 @@ components:
           type: string
           example: "Como foi o treino de hoje?"
           maxLength: 2000
+        attachments:
+          maxItems: 4
+          type: array
+          items:
+            $ref: "#/components/schemas/SendChatAttachmentDto"
+    DeleteChatMessageDto:
+      type: object
+      properties:
+        deleted:
+          type: boolean
+          example: true
       required:
-        - body
+        - deleted
     ReportChatMessageDto:
       type: object
       properties:
@@ -3761,6 +5213,132 @@ components:
             $ref: "#/components/schemas/HealthMetricSampleDto"
       required:
         - samples
+    ParqAnswersDto:
+      type: object
+      properties:
+        chestPain:
+          type: boolean
+        dizziness:
+          type: boolean
+        boneOrJoint:
+          type: boolean
+        bloodPressureMeds:
+          type: boolean
+        otherReason:
+          type: boolean
+      required:
+        - chestPain
+        - dizziness
+        - boneOrJoint
+        - bloodPressureMeds
+        - otherReason
+    AnamnesisResponseDto:
+      type: object
+      properties:
+        heightCm:
+          type: number
+          nullable: true
+        weightKg:
+          type: number
+          nullable: true
+        injuries:
+          type: string
+          nullable: true
+        conditions:
+          type: array
+          items:
+            type: string
+        medications:
+          type: string
+          nullable: true
+        surgeries:
+          type: string
+          nullable: true
+        activityLevel:
+          type: string
+          enum:
+            - SEDENTARY
+            - LIGHT
+            - MODERATE
+            - ACTIVE
+            - VERY_ACTIVE
+          nullable: true
+        parqAnswers:
+          nullable: true
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/ParqAnswersDto"
+        notes:
+          type: string
+          nullable: true
+        updatedAt:
+          type: string
+          format: "date-time"
+        updatedBy:
+          type: string
+          format: uuid
+      required:
+        - heightCm
+        - weightKg
+        - injuries
+        - conditions
+        - medications
+        - surgeries
+        - activityLevel
+        - parqAnswers
+        - notes
+        - updatedAt
+        - updatedBy
+    SaveAnamnesisDto:
+      type: object
+      properties:
+        heightCm:
+          type: number
+          nullable: true
+          minimum: 1
+          maximum: 300
+        weightKg:
+          type: number
+          nullable: true
+          minimum: 1
+          maximum: 700
+        injuries:
+          type: string
+          nullable: true
+          maxLength: 2000
+        conditions:
+          maxItems: 30
+          example:
+            - HYPERTENSION
+          type: array
+          items:
+            type: string
+        medications:
+          type: string
+          nullable: true
+          maxLength: 2000
+        surgeries:
+          type: string
+          nullable: true
+          maxLength: 2000
+        activityLevel:
+          type: string
+          enum:
+            - SEDENTARY
+            - LIGHT
+            - MODERATE
+            - ACTIVE
+            - VERY_ACTIVE
+          nullable: true
+        parqAnswers:
+          nullable: true
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/ParqAnswersDto"
+        notes:
+          type: string
+          nullable: true
+          maxLength: 2000
     ApiError:
       type: object
       required:
@@ -4031,6 +5609,10 @@ components:
           format: uuid
         position:
           type: integer
+        groupKey:
+          type: string
+          maxLength: 16
+          nullable: true
         restSeconds:
           type: integer
           nullable: true
@@ -4158,6 +5740,24 @@ components:
         authorId:
           type: string
           format: uuid
+        exercises:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - position
+              - groupKey
+            properties:
+              id:
+                type: string
+                format: uuid
+              position:
+                type: integer
+              groupKey:
+                type: string
+                maxLength: 16
+                nullable: true
         exerciseCount:
           type: integer
         segmentCount:

@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createSign } from 'node:crypto';
 import type { EnvConfig } from '../config/env.schema';
-import type { PushMessage, PushProvider } from './push.types';
+import { PushDeliveryError, type PushMessage, type PushProvider } from './push.types';
 
 /**
  * FCM HTTP v1 minimal client. Only used when PUSH_PROVIDER=fcm.
@@ -35,6 +35,7 @@ export class FcmPushProvider implements PushProvider {
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
         },
+        signal: AbortSignal.timeout(5000),
         body: JSON.stringify({
           message: {
             token: message.token,
@@ -43,6 +44,10 @@ export class FcmPushProvider implements PushProvider {
               body: message.body,
             },
             data: message.data,
+            android: {
+              priority: 'HIGH',
+              notification: { channel_id: message.channel, tag: message.tag },
+            },
           },
         }),
       },
@@ -54,9 +59,9 @@ export class FcmPushProvider implements PushProvider {
         event: 'push.failed',
         provider: 'fcm',
         status: response.status,
-        error: errorBody.slice(0, 500),
+
       });
-      throw new Error(`FCM responded with status ${response.status}`);
+      throw new PushDeliveryError(response.status, response.status === 404 || errorBody.includes('UNREGISTERED'));
     }
 
     const payload = (await response.json()) as { name?: string };
@@ -89,6 +94,7 @@ export class FcmPushProvider implements PushProvider {
     const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      signal: AbortSignal.timeout(5000),
       body: new URLSearchParams({
         grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
         assertion,

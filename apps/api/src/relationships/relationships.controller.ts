@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -14,11 +15,15 @@ import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagg
 import { Throttle } from '@nestjs/throttler';
 import { UserRole } from '@open-gym/domain';
 import { type AuthUser, CurrentUser, Roles } from '../common/auth/decorators';
-import { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
 import {
   AcceptInvitationDto,
   CreateInvitationDto,
+  ListStudentsQueryDto,
+  ListStudentsResponseDto,
   ResendInvitationDto,
+  StudentDetailDto,
+  StudentStatusDto,
+  UpdateStudentDto,
 } from './dto/relationships.dto';
 import { RelationshipsService } from './relationships.service';
 
@@ -37,9 +42,9 @@ export class RelationshipsController {
 
   @Get('students')
   @Roles(UserRole.PERSONAL)
-  @ApiOperation({ summary: 'List active linked students and pending invitations' })
-  @ApiResponse({ status: 200, description: 'Paginated active students and pending invitations' })
-  listStudents(@CurrentUser() user: AuthUser, @Query() query: CursorPaginationQueryDto) {
+  @ApiOperation({ summary: 'List linked students by status and pending invitations' })
+  @ApiResponse({ status: 200, type: ListStudentsResponseDto })
+  listStudents(@CurrentUser() user: AuthUser, @Query() query: ListStudentsQueryDto) {
     return this.relationshipsService.listStudentsAndInvitations(user.id, query);
   }
 
@@ -92,15 +97,48 @@ export class RelationshipsController {
 
   @Get('students/:id')
   @Roles(UserRole.PERSONAL)
-  @ApiOperation({ summary: 'Get minimal profile of an actively linked student' })
-  @ApiResponse({ status: 200, description: 'Minimal student summary' })
-  @ApiResponse({ status: 404, description: 'Student not found or link inactive' })
+  @ApiOperation({ summary: 'Get the trainer-managed profile of a linked student' })
+  @ApiResponse({ status: 200, type: StudentDetailDto })
+  @ApiResponse({ status: 404, description: 'Student not found or link ended' })
   getStudent(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.relationshipsService.getStudentSummary(user.id, id);
   }
 
+  @Patch('students/:id')
+  @Roles(UserRole.PERSONAL)
+  @ApiOperation({ summary: 'Update the trainer-managed student profile' })
+  @ApiResponse({ status: 200, type: StudentDetailDto })
+  @ApiResponse({ status: 404, description: 'Student not found or link ended' })
+  updateStudent(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: UpdateStudentDto,
+  ) {
+    return this.relationshipsService.updateStudent(user.id, id, dto);
+  }
+
+  @Post('students/:id/deactivate')
+  @Roles(UserRole.PERSONAL)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Pause a student link while preserving its history' })
+  @ApiResponse({ status: 200, type: StudentStatusDto })
+  @ApiResponse({ status: 404, description: 'Student not found or link ended' })
+  deactivateStudent(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.relationshipsService.setStudentStatus(user.id, id, 'INACTIVE');
+  }
+
+  @Post('students/:id/activate')
+  @Roles(UserRole.PERSONAL)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Reactivate a paused student link' })
+  @ApiResponse({ status: 200, type: StudentStatusDto })
+  @ApiResponse({ status: 404, description: 'Student not found or link ended' })
+  activateStudent(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
+    return this.relationshipsService.setStudentStatus(user.id, id, 'ACTIVE');
+  }
+
   @Delete('students/:id/link')
-  @ApiOperation({ summary: 'End active trainer-student link (trainer or student)' })
+  @ApiOperation({ summary: 'End trainer-student link (trainer or student)' })
   @ApiResponse({ status: 200, description: 'Link ended' })
   endLink(@CurrentUser() user: AuthUser, @Param('id', new ParseUUIDPipe()) id: string) {
     return this.relationshipsService.endLink(user.id, id);

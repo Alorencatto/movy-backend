@@ -11,6 +11,15 @@ import { StravaTokenCrypto } from './strava-token-crypto';
 const STATE_TTL_MS = 10 * 60 * 1000;
 const REFRESH_SKEW_SECONDS = 300;
 
+export type StravaReturnTo = 'app' | 'web';
+type StravaCallbackResult =
+  | { returnTo: StravaReturnTo; status: 'ok' }
+  | {
+      returnTo: StravaReturnTo;
+      status: 'erro';
+      reason: 'acesso_negado' | 'estado_invalido' | 'falha_conexao';
+    };
+
 @Injectable()
 export class StravaOauthService {
   private readonly logger = new Logger(StravaOauthService.name);
@@ -53,8 +62,16 @@ export class StravaOauthService {
     return this.configured;
   }
 
-  getRedirectBase(): string {
-    return this.config.get('MOVY_APP_STRAVA_REDIRECT', { infer: true });
+  getCallbackRedirect(result: StravaCallbackResult): string {
+    const key = result.returnTo === 'web' ? 'MOVY_WEB_STRAVA_REDIRECT' : 'MOVY_APP_STRAVA_REDIRECT';
+    const redirect = new URL(this.config.get(key, { infer: true }));
+    redirect.searchParams.set('status', result.status);
+    if (result.status === 'erro') {
+      redirect.searchParams.set('motivo', result.reason);
+    } else {
+      redirect.searchParams.delete('motivo');
+    }
+    return redirect.toString();
   }
 
   getWebhookVerifyToken(): string | undefined {
@@ -77,16 +94,17 @@ export class StravaOauthService {
     return this.config.get('STRAVA_BACKFILL_DAYS', { infer: true });
   }
 
-  async createConnectUrl(userId: string): Promise<{ authorizationUrl: string }> {
+  async createConnectUrl(userId: string, returnTo: StravaReturnTo = 'app') {
     this.assertConfigured();
-    const state = generateOpaqueToken(32);
+    const state = `${returnTo}.${generateOpaqueToken(32)}`;
     const stateHash = sha256Hex(state);
+    const expiresAt = new Date(Date.now() + STATE_TTL_MS);
     await this.prisma.oauthState.create({
       data: {
         userId,
         provider: 'STRAVA',
         stateHash,
-        expiresAt: new Date(Date.now() + STATE_TTL_MS),
+        expiresAt,
       },
     });
 
@@ -102,6 +120,7 @@ export class StravaOauthService {
     const oauthBase = this.config.get('STRAVA_OAUTH_BASE_URL', { infer: true });
     return {
       authorizationUrl: `${oauthBase}/oauth/authorize?${params}`,
+      expiresAt: expiresAt.toISOString(),
     };
   }
 
@@ -110,82 +129,101 @@ export class StravaOauthService {
     state?: string;
     scope?: string;
     error?: string;
-  }): Promise<{ status: 'connected' | 'denied' | 'error'; userId?: string }> {
+  }): Promise<StravaCallbackResult> {
     this.assertConfigured();
-    if (params.error === 'access_denied') {
-      return { status: 'denied' };
-    }
-    if (!params.code || !params.state) {
-      return { status: 'error' };
+    const invalidState = { status: 'erro', reason: 'estado_invalido', returnTo: 'app' } as const;
+    if (typeof params.state !== 'string' || params.state.length > 128) {
+      return invalidState;
     }
 
+    // The full state is hashed, so changing its destination invalidates it.
     const stateHash = sha256Hex(params.state);
     const oauthState = await this.prisma.oauthState.findUnique({ where: { stateHash } });
-    if (
-      !oauthState ||
-      oauthState.usedAt ||
-      oauthState.expiresAt.getTime() < Date.now() ||
-      oauthState.provider !== 'STRAVA'
-    ) {
-      return { status: 'error' };
+    if (!oauthState || oauthState.provider !== 'STRAVA') {
+      return invalidState;
     }
 
-    await this.prisma.oauthState.update({
-      where: { id: oauthState.id },
-      data: { usedAt: new Date() },
+    const now = new Date();
+    const claimed = await this.prisma.oauthState.updateMany({
+      where: { id: oauthState.id, usedAt: null, expiresAt: { gt: now } },
+      data: { usedAt: now },
     });
+    if (claimed.count === 0) {
+      return invalidState;
+    }
 
-    const token = await this.api.exchangeCode(params.code);
-    if (!token.athlete?.id) {
-      return { status: 'error' };
+    const returnTo = params.state.startsWith('web.') ? 'web' : 'app';
+    if (params.error === 'access_denied') {
+      return { status: 'erro', reason: 'acesso_negado', returnTo };
+    }
+    if (params.error || typeof params.code !== 'string' || !params.code) {
+      return { status: 'erro', reason: 'falha_conexao', returnTo };
+    }
+
+    try {
+      await this.completeConnection(oauthState.userId, params.code, params.scope);
+      return { status: 'ok', returnTo };
+    } catch {
+      this.logger.warn({ event: 'strava.connection_failed', userId: oauthState.userId });
+      return { status: 'erro', reason: 'falha_conexao', returnTo };
+    }
+  }
+
+  private async completeConnection(userId: string, code: string, grantedScope?: string) {
+    const token = await this.api.exchangeCode(code);
+    const athleteId = token.athlete?.id;
+    if (!athleteId) {
+      throw new Error('Strava OAuth response did not include an athlete.');
     }
 
     const keyVersion = this.config.get('STRAVA_TOKEN_KEY_VERSION', { infer: true });
-    const accessEnc = this.crypto!.encrypt(token.access_token, oauthState.userId);
-    const refreshEnc = this.crypto!.encrypt(token.refresh_token, oauthState.userId);
-    const scope = params.scope ?? token.scope ?? 'read,activity:read_all';
+    const accessEnc = this.crypto!.encrypt(token.access_token, userId);
+    const refreshEnc = this.crypto!.encrypt(token.refresh_token, userId);
+    const scope =
+      (typeof grantedScope === 'string' ? grantedScope : token.scope) ?? 'read,activity:read_all';
     const consentPolicyVer = this.config.get('STRAVA_CONSENT_POLICY_VERSION', { infer: true });
 
-    await this.prisma.stravaConnection.upsert({
-      where: { userId: oauthState.userId },
-      create: {
-        userId: oauthState.userId,
-        athleteId: BigInt(token.athlete.id),
-        accessTokenEnc: accessEnc,
-        refreshTokenEnc: refreshEnc,
-        tokenExpiresAt: new Date(token.expires_at * 1000),
-        keyVersion,
-        scope,
-        consentAt: new Date(),
-        consentPolicyVer,
-        revokedAt: null,
-        lastSyncError: null,
-      },
-      update: {
-        athleteId: BigInt(token.athlete.id),
-        accessTokenEnc: accessEnc,
-        refreshTokenEnc: refreshEnc,
-        tokenExpiresAt: new Date(token.expires_at * 1000),
-        keyVersion,
-        scope,
-        consentAt: new Date(),
-        consentPolicyVer,
-        revokedAt: null,
-        lastSyncError: null,
-      },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.stravaConnection.upsert({
+        where: { userId },
+        create: {
+          userId,
+          athleteId: BigInt(athleteId),
+          accessTokenEnc: accessEnc,
+          refreshTokenEnc: refreshEnc,
+          tokenExpiresAt: new Date(token.expires_at * 1000),
+          keyVersion,
+          scope,
+          consentAt: new Date(),
+          consentPolicyVer,
+          revokedAt: null,
+          lastSyncError: null,
+        },
+        update: {
+          athleteId: BigInt(athleteId),
+          accessTokenEnc: accessEnc,
+          refreshTokenEnc: refreshEnc,
+          tokenExpiresAt: new Date(token.expires_at * 1000),
+          keyVersion,
+          scope,
+          consentAt: new Date(),
+          consentPolicyVer,
+          revokedAt: null,
+          lastSyncError: null,
+        },
+      });
+
+      const from = Math.floor((Date.now() - this.getBackfillDays() * 86_400_000) / 1000);
+      await tx.syncJob.create({
+        data: {
+          type: 'BACKFILL_ACTIVITIES',
+          userId,
+          payload: { from, page: 1 },
+        },
+      });
     });
 
-    const from = Math.floor((Date.now() - this.getBackfillDays() * 86_400_000) / 1000);
-    await this.prisma.syncJob.create({
-      data: {
-        type: 'BACKFILL_ACTIVITIES',
-        userId: oauthState.userId,
-        payload: { from, page: 1 },
-      },
-    });
-
-    this.logger.log({ event: 'strava.connected', userId: oauthState.userId });
-    return { status: 'connected', userId: oauthState.userId };
+    this.logger.log({ event: 'strava.connected', userId });
   }
 
   async getStatus(userId: string) {

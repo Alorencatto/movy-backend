@@ -134,6 +134,13 @@ export class SubmitWorkoutSessionDto {
   @MaxLength(2000)
   feedback?: string | null;
 
+  @ApiPropertyOptional({ type: 'integer', minimum: 1, maximum: 10, nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  effortRating?: number | null;
+
   @ApiPropertyOptional({ example: 128, minimum: 30, maximum: 250, nullable: true })
   @IsOptional()
   @IsInt()
@@ -180,6 +187,13 @@ export class PatchWorkoutSessionDto {
   @MaxLength(2000)
   feedback?: string | null;
 
+  @ApiPropertyOptional({ type: 'integer', minimum: 1, maximum: 10, nullable: true })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  effortRating?: number | null;
+
   @ApiPropertyOptional({ example: 128, minimum: 30, maximum: 250, nullable: true })
   @IsOptional()
   @IsInt()
@@ -201,3 +215,30 @@ export class PatchWorkoutSessionDto {
   @Max(5000)
   calories?: number | null;
 }
+
+
+export const effortRatingResponseProperty = {
+  type: 'integer' as const,
+  minimum: 1,
+  maximum: 10,
+  nullable: true,
+};
+
+export const sessionWithEffortSchema = {
+  type: 'object' as const,
+  required: ['id', 'effortRating'],
+  properties: {
+    id: { type: 'string' as const, format: 'uuid' },
+    effortRating: effortRatingResponseProperty,
+  },
+  additionalProperties: true,
+};
+
+export const paginatedSessionsWithEffortSchema = {
+  type: 'object' as const,
+  required: ['items', 'nextCursor'],
+  properties: {
+    items: { type: 'array' as const, items: sessionWithEffortSchema },
+    nextCursor: { type: 'string' as const, nullable: true },
+  },
+};

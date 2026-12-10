@@ -186,6 +186,7 @@ describe('Movy Backend MVP (e2e)', () => {
                 exerciseId: globalExerciseId,
                 position: 1,
                 restSeconds: 90,
+                groupKey: 'A',
                 plannedSets: [
                   {
                     position: 1,
@@ -209,6 +210,7 @@ describe('Movy Backend MVP (e2e)', () => {
       })
       .expect(201);
 
+    expect(routineRes.body.workouts[0].exercises[0].groupKey).toBe('A');
     expect(routineRes.body.workouts[0].exercises[0].plannedSets[0].restSeconds).toBe(60);
     expect(routineRes.body.workouts[0].exercises[0].plannedSets[1].restSeconds).toBe(120);
 
@@ -232,6 +234,7 @@ describe('Movy Backend MVP (e2e)', () => {
         startedAt: '2026-12-07T10:00:00Z',
         finishedAt: '2026-12-07T10:45:00Z',
         feedback: 'Bom treino',
+        effortRating: 8,
         exercises: [
           {
             id: randomUUID(),
@@ -252,6 +255,36 @@ describe('Movy Backend MVP (e2e)', () => {
         ],
       })
       .expect(201);
+
+    const sessions = await request(app.getHttpServer())
+      .get('/v1/me/workout-sessions')
+      .set('Authorization', `Bearer ${solo.accessToken}`)
+      .expect(200);
+    expect(sessions.body.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: sessionId, effortRating: 8 }),
+    ]));
+
+    const secondRoutine = await request(app.getHttpServer())
+      .post('/v1/me/routines')
+      .set('Authorization', `Bearer ${solo.accessToken}`)
+      .send({ name: 'Novo plano' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`/v1/routines/${secondRoutine.body.id}/activate`)
+      .set('Authorization', `Bearer ${solo.accessToken}`)
+      .expect(200);
+    const archived = await request(app.getHttpServer())
+      .get('/v1/routines?status=ARCHIVED')
+      .set('Authorization', `Bearer ${solo.accessToken}`)
+      .expect(200);
+    expect(archived.body.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: routineId, status: 'ARCHIVED' }),
+    ]));
+    await request(app.getHttpServer())
+      .post(`/v1/routines/${routineId}/unarchive`)
+      .set('Authorization', `Bearer ${solo.accessToken}`)
+      .expect(200)
+      .expect(({ body }) => expect(body.status).toBe('DRAFT'));
 
     // Unlinked personal gets 404 on student, routine, and sessions
     await request(app.getHttpServer())
@@ -655,6 +688,21 @@ describe('Movy Backend MVP (e2e)', () => {
 
   it('Test 8: Public share links expose minimal projection only and reject invalid/expired/revoked links', async () => {
     const owner = await registerUser('Share Owner', 'share8', ['TRAINEE']);
+    const upload = await request(app.getHttpServer())
+      .post('/v1/media')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .attach('file', VALID_PNG, 'demonstration.png')
+      .expect(201);
+    const exercise = await request(app.getHttpServer())
+      .post('/v1/exercises')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ name: 'Flexão de Demonstração', category: 'chest', exerciseType: 'REPS', mediaIds: [upload.body.id] })
+      .expect(201);
+    const found = await request(app.getHttpServer())
+      .get('/v1/exercises?q=flexao%20de%20demonstracao')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(found.body.items).toEqual(expect.arrayContaining([expect.objectContaining({ id: exercise.body.id })]));
     const routine = await request(app.getHttpServer())
       .post('/v1/me/routines')
       .set('Authorization', `Bearer ${owner.accessToken}`)
@@ -666,7 +714,7 @@ describe('Movy Backend MVP (e2e)', () => {
             position: 1,
             exercises: [
               {
-                exerciseId: globalExerciseId,
+                exerciseId: exercise.body.id,
                 position: 1,
                 plannedSets: [{ position: 1, type: 'WORK', targetReps: 10, targetLoadKg: 40 }],
               },
@@ -694,6 +742,16 @@ describe('Movy Backend MVP (e2e)', () => {
     expect(pub.body.traineeId).toBeUndefined();
     expect(JSON.stringify(pub.body)).not.toContain(owner.id);
     expect(JSON.stringify(pub.body)).not.toContain(owner.email);
+
+    const media = pub.body.workouts[0].exercises[0].media;
+    expect(media).toEqual([expect.objectContaining({ kind: 'IMAGE', thumbnailUrl: null })]);
+    const signed = new URL(media[0].url, 'http://localhost');
+    await request(app.getHttpServer())
+      .get(signed.pathname + signed.search)
+      .expect('Content-Type', /image\/png/)
+      .expect(200);
+    signed.searchParams.set('sig', 'invalid-signature');
+    await request(app.getHttpServer()).get(signed.pathname + signed.search).expect(404);
 
     // Revoke link
     await request(app.getHttpServer())
@@ -1415,6 +1473,57 @@ describe('Movy Backend MVP (e2e)', () => {
       .set('Authorization', `Bearer ${trainer.accessToken}`)
       .send({ confirmEmail: 'outro@example.com' })
       .expect(400);
+  });
+
+  it('limits chat attachment access to both participants and revokes signed URLs after deletion', async () => {
+    const trainer = await registerUser('Attachment Trainer', 'chat-media-trainer', ['PERSONAL']);
+    const student = await registerUser('Attachment Student', 'chat-media-student', ['TRAINEE']);
+    const outsider = await registerUser('Attachment Outsider', 'chat-media-outsider', ['TRAINEE']);
+    const trainerAuth = `Bearer ${trainer.accessToken}`;
+    const studentAuth = `Bearer ${student.accessToken}`;
+    const { body: invitation } = await request(app.getHttpServer())
+      .post('/v1/invitations').set('Authorization', trainerAuth).send({}).expect(201);
+    await request(app.getHttpServer())
+      .post('/v1/invitations/accept').set('Authorization', studentAuth)
+      .send({ token: invitation.token }).expect(200);
+    const { body: thread } = await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/chat/thread`).set('Authorization', trainerAuth).expect(201);
+    const messagesPath = `/v1/chat/threads/${thread.id}/messages`;
+    const { body: uploaded } = await request(app.getHttpServer())
+      .post('/v1/media').set('Authorization', trainerAuth).field('purpose', 'CHAT')
+      .attach('file', VALID_PNG, 'chat-image.png').expect(201);
+    expect(uploaded).toMatchObject({ width: 1, height: 1, durationSeconds: null });
+
+    const { body: library } = await request(app.getHttpServer())
+      .get('/v1/me/media').set('Authorization', trainerAuth).expect(200);
+    expect(library.items.some((item: { id: string }) => item.id === uploaded.id)).toBe(false);
+
+    const signedPath = `/v1/media/${uploaded.id}/signed-url`;
+    await request(app.getHttpServer()).post(signedPath).set('Authorization', studentAuth).expect(404);
+    const { body: sent } = await request(app.getHttpServer())
+      .post(messagesPath).set('Authorization', trainerAuth)
+      .send({ attachments: [{ mediaId: uploaded.id }] }).expect(201);
+    expect(sent).toMatchObject({
+      body: '', deletedAt: null,
+      attachments: [{ mediaId: uploaded.id, kind: 'IMAGE', width: 1, height: 1 }],
+    });
+    await request(app.getHttpServer())
+      .post(messagesPath).set('Authorization', trainerAuth)
+      .send({ attachments: [{ mediaId: uploaded.id }] }).expect(400);
+    await request(app.getHttpServer()).post(signedPath).set('Authorization', studentAuth).expect(201);
+    await request(app.getHttpServer()).post(signedPath)
+      .set('Authorization', `Bearer ${outsider.accessToken}`).expect(404);
+
+    const signedUrl = new URL(sent.attachments[0].url, 'http://localhost');
+    const publicPath = signedUrl.pathname + signedUrl.search;
+    await request(app.getHttpServer()).get(publicPath).expect(200);
+    const deletePath = `${messagesPath}/${sent.id}`;
+    await request(app.getHttpServer()).delete(deletePath).set('Authorization', studentAuth).expect(404);
+    await request(app.getHttpServer()).delete(deletePath).set('Authorization', trainerAuth).expect(200, { deleted: true });
+    await request(app.getHttpServer()).get(publicPath).expect(404);
+    const { body: page } = await request(app.getHttpServer())
+      .get(messagesPath).set('Authorization', studentAuth).expect(200);
+    expect(page.items[0]).toMatchObject({ body: '', deletedAt: expect.any(String), attachments: [] });
   });
 
   it('Test 14: Phase 4 — load evolution, push outbox, chat, health metrics, media list', async () => {
@@ -2860,5 +2969,60 @@ describe('Movy Backend MVP (e2e)', () => {
       .expect(201);
 
     emailSpy.mockRestore();
+  });
+
+  it('Keeps anamnesis versions private and purges them on student account deletion', async () => {
+    const student = await registerUser('Anamnesis Student', 'anamnesis-student', ['TRAINEE']);
+    const trainer = await registerUser('Anamnesis Trainer', 'anamnesis-trainer', ['PERSONAL']);
+    const stranger = await registerUser('Anamnesis Stranger', 'anamnesis-stranger', ['PERSONAL']);
+    const ownPath = '/v1/me/anamnesis';
+    const studentPath = `/v1/students/${student.id}/anamnesis`;
+    const studentAuth = `Bearer ${student.accessToken}`;
+    const trainerAuth = `Bearer ${trainer.accessToken}`;
+    const strangerAuth = `Bearer ${stranger.accessToken}`;
+    const api = () => request(app.getHttpServer());
+
+    await api().get(ownPath).set('Authorization', studentAuth).expect(200, 'null');
+    await api()
+      .put(ownPath)
+      .set('Authorization', studentAuth)
+      .send({ heightCm: 168, weightKg: 62.5, conditions: ['HYPERTENSION'] })
+      .expect(200);
+
+    await prisma.trainerStudentLink.create({
+      data: { trainerId: trainer.id, studentId: student.id },
+    });
+    await api().get(studentPath).set('Authorization', strangerAuth).expect(404);
+    await api().put(studentPath).set('Authorization', strangerAuth).send({}).expect(404);
+    const updated = await api()
+      .put(studentPath)
+      .set('Authorization', trainerAuth)
+      .send({
+        activityLevel: 'MODERATE',
+        parqAnswers: {
+          chestPain: false,
+          dizziness: false,
+          boneOrJoint: true,
+          bloodPressureMeds: true,
+          otherReason: false,
+        },
+      })
+      .expect(200);
+    expect(updated.body.updatedBy).toBe(trainer.id);
+    expect(updated.body.heightCm).toBeNull();
+    await api().get(ownPath).set('Authorization', studentAuth).expect(200, updated.body);
+    expect(await prisma.anamnesisVersion.count({ where: { studentId: student.id } })).toBe(2);
+
+    await api().post(`/v1/students/${student.id}/deactivate`).set('Authorization', trainerAuth).expect(200);
+    await api().get(studentPath).set('Authorization', trainerAuth).expect(404);
+    await api().put(studentPath).set('Authorization', trainerAuth).send({}).expect(404);
+    await api().get(ownPath).set('Authorization', studentAuth).expect(200, updated.body);
+
+    await api()
+      .delete('/v1/me')
+      .set('Authorization', studentAuth)
+      .send({ confirmEmail: student.email })
+      .expect(200);
+    expect(await prisma.anamnesisVersion.count({ where: { studentId: student.id } })).toBe(0);
   });
 });

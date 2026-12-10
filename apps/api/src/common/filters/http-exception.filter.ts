@@ -78,12 +78,18 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     }
 
     // Never expose internal error details, stack traces, or DB errors to clients
-    const errMessage = exception instanceof Error ? exception.message : 'Unknown error';
+    const requestPath = request.url?.split('?')[0];
+    // Database errors can contain input values. Keep questionnaire content out of runtime logs.
+    const errMessage = /\/anamnesis\/?$/.test(requestPath ?? '')
+      ? 'Anamnesis request failed.'
+      : exception instanceof Error
+        ? exception.message
+        : 'Unknown error';
     this.logger.error(
       JSON.stringify({
         event: 'unhandled_exception',
         requestId,
-        path: request.url?.split('?')[0],
+        path: requestPath,
         method: request.method,
         errorName: exception instanceof Error ? exception.name : typeof exception,
         message: errMessage,

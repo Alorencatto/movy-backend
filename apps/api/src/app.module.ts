@@ -2,6 +2,7 @@ import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { AnamnesisModule } from './anamnesis/anamnesis.module';
 import { AuthModule } from './auth/auth.module';
 import { CalendarModule } from './calendar/calendar.module';
 import { ChatModule } from './chat/chat.module';
@@ -70,6 +71,7 @@ import { WorkoutSessionsModule } from './workout-sessions/workout-sessions.modul
     SharingModule,
     ChatModule,
     HealthMetricsModule,
+    AnamnesisModule,
   ],
   providers: [
     {

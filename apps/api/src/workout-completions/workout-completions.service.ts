@@ -1,3 +1,5 @@
+import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationType } from '../notifications/push.types';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode } from '@open-gym/domain';
 import { isValidYmd } from '../calendar/calendar-date.util';
@@ -10,6 +12,7 @@ import type { MarkWorkoutCompletionDto } from './dto/workout-completions.dto';
 export class WorkoutCompletionsService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
     private readonly relationshipsService: RelationshipsService,
   ) {}
 
@@ -78,6 +81,14 @@ export class WorkoutCompletionsService {
       },
     });
 
+    if (actorId === traineeId && workout.routine.authorId !== traineeId) {
+      const trainee = await this.prisma.user.findUniqueOrThrow({ where: { id: traineeId }, select: { name: true } });
+      await this.notifications.enqueue(workout.routine.authorId, NotificationType.WORKOUT_MARKED_DONE, {
+        senderId: actorId, traineeId, workoutId: workout.id,
+        title: `${trainee.name} marcou ${workout.name} como feito`,
+      }, `workout-completed:${created.id}`);
+    }
+
     return this.serialize(created, workout.modality, workout.name);
   }
 
@@ -107,7 +118,7 @@ export class WorkoutCompletionsService {
     actorId: string,
     traineeId: string,
     workoutId: string,
-  ): Promise<{ id: string; name: string; modality: string }> {
+  ) {
     const workout = await this.prisma.workout.findFirst({
       where: { id: workoutId },
       select: {
@@ -139,7 +150,7 @@ export class WorkoutCompletionsService {
       if (workout.routine.authorId === traineeId) {
         return workout;
       }
-      const linked = await this.relationshipsService.hasActiveLink(
+      const linked = await this.relationshipsService.hasOpenLink(
         workout.routine.authorId,
         traineeId,
       );

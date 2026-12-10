@@ -4,7 +4,6 @@ import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { AppException } from '../common/errors/app.exception';
 import { buildPaginatedResponse, decodeCursor } from '../common/pagination/cursor';
-import type { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
 import { PrismaService } from '../database/prisma.service';
 import { ExercisesService } from '../exercises/exercises.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -14,6 +13,7 @@ import type {
   ApplyRoutineTemplateDto,
   CopyRoutineDto,
   CreateRoutineDto,
+  ListRoutinesQueryDto,
   PlannedSetInputDto,
   ReplaceRoutineDto,
   WorkoutExerciseInputDto,
@@ -106,14 +106,14 @@ export class RoutinesService {
     private readonly notificationsService: NotificationsService,
   ) {}
 
-  async listOwnRoutines(userId: string, query: CursorPaginationQueryDto) {
+  async listOwnRoutines(userId: string, query: ListRoutinesQueryDto, includeAuthored = false) {
     const limit = query.limit ?? 20;
     const decoded = query.cursor ? decodeCursor<RoutineCursor>(query.cursor) : null;
 
     const rows = await this.prisma.routine.findMany({
       where: {
-        traineeId: userId,
-        kind: 'ASSIGNED',
+        ...(includeAuthored ? {} : { traineeId: userId, kind: 'ASSIGNED' }),
+        status: query.status,
         AND: [
           {
             OR: [
@@ -121,13 +121,15 @@ export class RoutinesService {
               { authorId: userId },
               // Routines assigned by a trainer: trainee only sees ACTIVE
               {
+                traineeId: userId,
+                kind: 'ASSIGNED',
                 authorId: { not: userId },
                 status: 'ACTIVE',
                 author: {
                   trainerLinks: {
                     some: {
                       studentId: userId,
-                      status: 'ACTIVE',
+                      status: { in: ['ACTIVE', 'INACTIVE'] },
                     },
                   },
                 },
@@ -158,8 +160,8 @@ export class RoutinesService {
     );
   }
 
-  async listStudentRoutines(trainerId: string, studentId: string, query: CursorPaginationQueryDto) {
-    await this.relationshipsService.assertActiveLink(trainerId, studentId);
+  async listStudentRoutines(trainerId: string, studentId: string, query: ListRoutinesQueryDto) {
+    await this.relationshipsService.assertOpenLink(trainerId, studentId);
 
     const limit = query.limit ?? 20;
     const decoded = query.cursor ? decodeCursor<RoutineCursor>(query.cursor) : null;
@@ -169,6 +171,7 @@ export class RoutinesService {
         authorId: trainerId,
         traineeId: studentId,
         kind: 'ASSIGNED',
+        status: query.status,
         ...(decoded
           ? {
               OR: [
@@ -190,7 +193,7 @@ export class RoutinesService {
     );
   }
 
-  async listTemplates(authorId: string, query: CursorPaginationQueryDto) {
+  async listTemplates(authorId: string, query: ListRoutinesQueryDto) {
     const limit = query.limit ?? 20;
     const decoded = query.cursor ? decodeCursor<RoutineCursor>(query.cursor) : null;
 
@@ -198,6 +201,7 @@ export class RoutinesService {
       where: {
         authorId,
         kind: 'TEMPLATE',
+        status: query.status,
         ...(decoded
           ? {
               OR: [
@@ -440,6 +444,10 @@ export class RoutinesService {
     await this.assertReferencedExercisesVisible(authorId, dto.workouts);
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      const prior = await tx.routine.findUniqueOrThrow({
+        where: { id: routineId },
+        include: ROUTINE_DETAIL_INCLUDE,
+      });
       const bumped = await tx.routine.updateMany({
         where: {
           id: routineId,
@@ -466,10 +474,20 @@ export class RoutinesService {
 
       await this.upsertWorkoutsGraph(tx, routineId, existing.workouts, dto.workouts);
 
-      return tx.routine.findUniqueOrThrow({
+      const updated = await tx.routine.findUniqueOrThrow({
         where: { id: routineId },
         include: ROUTINE_DETAIL_INCLUDE,
       });
+      if (updated.status === 'ACTIVE' && updated.traineeId !== authorId
+        && JSON.stringify(this.serializeRoutine(prior).workouts) !== JSON.stringify(this.serializeRoutine(updated).workouts)) {
+        const trainer = await tx.user.findUniqueOrThrow({ where: { id: authorId }, select: { name: true } });
+        await this.notificationsService.enqueue(updated.traineeId, NotificationType.ROUTINE_UPDATED, {
+          senderId: authorId,
+          routineId,
+          message: `${trainer.name} mudou seu treino`,
+        }, `routine-updated:${routineId}:${updated.revision}`, tx);
+      }
+      return updated;
     });
 
     return this.serializeRoutine(updated);
@@ -497,22 +515,43 @@ export class RoutinesService {
       );
     }
 
-    if (routine.traineeId !== routine.authorId) {
-      await this.relationshipsService.assertActiveLink(routine.authorId, routine.traineeId);
-    }
+    const updated = await this.prisma.$transaction(async (tx) => {
+      // Serialize activations for the same trainee, including across authors.
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${routine.traineeId}::uuid FOR UPDATE`;
+      if (routine.traineeId !== authorId) {
+        const links = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM trainer_student_links
+          WHERE trainer_id = ${authorId}::uuid AND student_id = ${routine.traineeId}::uuid
+            AND status = 'ACTIVE'
+          FOR SHARE
+        `;
+        if (links.length === 0) {
+          throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Student link not found.');
+        }
+      }
+      await tx.routine.updateMany({
+        where: {
+          id: { not: routineId },
+          traineeId: routine.traineeId,
+          kind: 'ASSIGNED',
+          status: 'ACTIVE',
+        },
+        data: { status: 'ARCHIVED' },
+      });
 
-    const updated = await this.prisma.routine.update({
-      where: { id: routineId },
-      data: { status: 'ACTIVE' },
-      select: {
-        id: true,
-        status: true,
-        kind: true,
-        revision: true,
-        name: true,
-        traineeId: true,
-        updatedAt: true,
-      },
+      return tx.routine.update({
+        where: { id: routineId },
+        data: { status: 'ACTIVE' },
+        select: {
+          id: true,
+          status: true,
+          kind: true,
+          revision: true,
+          name: true,
+          traineeId: true,
+          updatedAt: true,
+        },
+      });
     });
 
     if (updated.traineeId !== authorId) {
@@ -520,6 +559,7 @@ export class RoutinesService {
         updated.traineeId,
         NotificationType.ROUTINE_ASSIGNED_OR_ACTIVATED,
         {
+          senderId: authorId,
           routineId: updated.id,
           message: `Seu plano "${updated.name}" está disponível.`,
         },
@@ -533,6 +573,28 @@ export class RoutinesService {
       revision: updated.revision,
       updatedAt: updated.updatedAt.toISOString(),
     };
+  }
+
+  async setArchived(authorId: string, routineId: string, archived: boolean) {
+    const routine = await this.prisma.routine.findFirst({
+      where: { id: routineId, authorId },
+      select: { id: true },
+    });
+    if (!routine) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Routine not found.');
+    }
+    await this.prisma.routine.updateMany({
+      where: {
+        id: routine.id,
+        ...(archived ? { status: { not: 'ARCHIVED' } } : { status: 'ARCHIVED' }),
+      },
+      data: { status: archived ? 'ARCHIVED' : 'DRAFT' },
+    });
+    const updated = await this.prisma.routine.findUniqueOrThrow({
+      where: { id: routine.id },
+      select: { id: true, status: true, kind: true, revision: true, updatedAt: true },
+    });
+    return { ...updated, updatedAt: updated.updatedAt.toISOString() };
   }
 
   async assertAuthorAccess(authorId: string, routineId: string) {
@@ -574,7 +636,7 @@ export class RoutinesService {
       return true;
     }
     if (authorId === requesterId || traineeId === requesterId) {
-      return this.relationshipsService.hasActiveLink(authorId, traineeId);
+      return this.relationshipsService.hasOpenLink(authorId, traineeId);
     }
     return false;
   }
@@ -875,6 +937,7 @@ export class RoutinesService {
             exerciseId: ex.exerciseId,
             position: ex.position,
             restSeconds: ex.restSeconds,
+            groupKey: ex.groupKey,
             notes: ex.notes,
           },
         });
@@ -1079,6 +1142,7 @@ export class RoutinesService {
             exerciseId: ex.exerciseId,
             position: 1_000_000 + index,
             restSeconds: ex.restSeconds ?? null,
+            groupKey: ex.groupKey ?? null,
             notes: ex.notes?.trim() || null,
           },
         });
@@ -1403,6 +1467,7 @@ export class RoutinesService {
         exerciseId: ex.exerciseId,
         position: ex.position,
         restSeconds: ex.restSeconds ?? null,
+        groupKey: ex.groupKey ?? null,
         notes: ex.notes?.trim() || null,
       },
     });
@@ -1501,6 +1566,7 @@ export class RoutinesService {
           exerciseId: we.exerciseId,
           position: we.position,
           restSeconds: we.restSeconds,
+          groupKey: we.groupKey,
           notes: we.notes,
           exercise: we.exercise,
           plannedSets: we.plannedSets.map((ps) => ({

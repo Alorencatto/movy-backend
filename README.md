@@ -115,3 +115,19 @@ O padrão local não exige serviços externos:
 - `pnpm test` — executa testes unitários
 - `pnpm test:e2e` — executa suíte de integração contra PostgreSQL real
 - `pnpm openapi:export` — gera `apps/api/openapi.json` a partir dos DTOs
+
+### Catálogo de exercícios
+
+Depois de aplicar as migrations, execute o seed com a configuração da API e do storage do ambiente de destino:
+
+```sh
+pnpm --filter @open-gym/api exec tsx --env-file-if-exists=.env prisma/seed-exercise-catalog.ts
+```
+
+O seed inclui 173 exercícios em português, com músculos primários e secundários e imagens de demonstração do Free Exercise DB. A revisão do acervo está fixada no script, e cada mídia registra fonte, licença e atribuição. O seed pode ser executado novamente com os mesmos IDs.
+
+### Worker de notificações
+
+Para envio a dispositivos reais, configure `PUSH_PROVIDER=multi` e as credenciais de FCM, APNs e VAPID do ambiente conforme [`.env.example`](.env.example). Configure no painel a mesma chave pública VAPID usada no backend.
+
+Em um servidor persistente, `OUTBOX_POLL_INTERVAL_MS` controla a frequência do worker. Em serverless, configure um agendador externo para chamar `GET /v1/internal/notifications/tick` periodicamente, com `Authorization: Bearer <CRON_SECRET>`. A chamada processa a fila e agenda os avisos que já estão no horário.

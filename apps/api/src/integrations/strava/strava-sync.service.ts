@@ -1,3 +1,5 @@
+import { NotificationsService } from '../../notifications/notifications.service';
+import { NotificationType } from '../../notifications/push.types';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ErrorCode } from '@open-gym/domain';
@@ -33,6 +35,7 @@ export class StravaSyncService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
     private readonly oauth: StravaOauthService,
     private readonly api: StravaApiClient,
     private readonly matching: RunMatchingService,
@@ -344,6 +347,10 @@ export class StravaSyncService {
           matchedSessionId: session.id,
         },
       });
+      await this.notifications.enqueue(workout.routine.authorId, NotificationType.RUN_SESSION_COMPLETED, {
+        senderId: userId, traineeId: userId, sessionId: session.id,
+        message: 'O aluno concluiu o treino de corrida.',
+      }, `strava-matched:${external.id}`);
     } else {
       await this.prisma.externalActivity.update({
         where: { id: external.id },
@@ -352,6 +359,9 @@ export class StravaSyncService {
           matchConfidence: decision.confidence,
         },
       });
+      await this.notifications.enqueue(userId, NotificationType.STRAVA_REVIEW, {
+        activityId: external.id, message: 'Confira a atividade importada.',
+      }, `strava-review:${external.id}`);
     }
 
     await this.prisma.stravaConnection.update({
@@ -491,41 +501,49 @@ export class StravaSyncService {
   }
 
   async enqueueManualSync(userId: string): Promise<void> {
-    const since = new Date(Date.now() - 60 * 60_000);
-    const recent = await this.prisma.syncJob.findFirst({
-      where: {
-        userId,
-        type: 'BACKFILL_ACTIVITIES',
-        createdAt: { gte: since },
-      },
-    });
-    if (recent) {
-      throw new AppException(
-        HttpStatus.TOO_MANY_REQUESTS,
-        ErrorCode.RATE_LIMIT_EXCEEDED,
-        'Manual sync limited to once per hour.',
-      );
-    }
+    await this.prisma.$transaction(async (tx) => {
+      // Serialize enqueues against each other and against reconnects for this connection.
+      await tx.$queryRaw`SELECT id FROM strava_connections WHERE user_id = ${userId}::uuid FOR UPDATE`;
+      const conn = await tx.stravaConnection.findUnique({ where: { userId } });
+      if (!conn || conn.revokedAt) {
+        throw new AppException(
+          HttpStatus.CONFLICT,
+          ErrorCode.STRAVA_NOT_CONNECTED,
+          'Strava is not connected.',
+        );
+      }
 
-    const conn = await this.prisma.stravaConnection.findUnique({ where: { userId } });
-    if (!conn || conn.revokedAt) {
-      throw new AppException(
-        HttpStatus.CONFLICT,
-        ErrorCode.STRAVA_NOT_CONNECTED,
-        'Strava is not connected.',
-      );
-    }
+      const now = Date.now();
+      const cooldownMs = 60 * 60_000;
+      const recent = await tx.syncJob.findFirst({
+        where: {
+          userId,
+          type: 'BACKFILL_ACTIVITIES',
+          createdAt: { gt: new Date(now - cooldownMs) },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      });
+      if (recent) {
+        throw new AppException(
+          HttpStatus.TOO_MANY_REQUESTS,
+          ErrorCode.RATE_LIMIT_EXCEEDED,
+          'Manual sync limited to once per hour.',
+          { retryAfterSeconds: Math.ceil((recent.createdAt.getTime() + cooldownMs - now) / 1000) },
+        );
+      }
 
-    const from = conn.lastSyncAt
-      ? Math.floor((conn.lastSyncAt.getTime() - 86_400_000) / 1000)
-      : Math.floor((Date.now() - this.oauth.getBackfillDays() * 86_400_000) / 1000);
+      const from = conn.lastSyncAt
+        ? Math.floor((conn.lastSyncAt.getTime() - 86_400_000) / 1000)
+        : Math.floor((now - this.oauth.getBackfillDays() * 86_400_000) / 1000);
 
-    await this.prisma.syncJob.create({
-      data: {
-        type: 'BACKFILL_ACTIVITIES',
-        userId,
-        payload: { from, page: 1 },
-      },
+      await tx.syncJob.create({
+        data: {
+          type: 'BACKFILL_ACTIVITIES',
+          userId,
+          payload: { from, page: 1 },
+        },
+      });
     });
   }
 }

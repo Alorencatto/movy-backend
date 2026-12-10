@@ -72,9 +72,16 @@ export const envSchema = z.object({
   /** Validade do token de redefinição de senha em minutos (#14). Default: 60 (1h). */
   PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().min(5).max(1440).default(60),
   /** Push local-first: noop não chama rede. */
-  PUSH_PROVIDER: z.enum(['noop', 'fcm']).default('noop'),
+  PUSH_PROVIDER: z.enum(['noop', 'fcm', 'multi']).default('noop'),
   FCM_PROJECT_ID: z.string().min(1).optional(),
   FCM_CLIENT_EMAIL: z.string().email().optional(),
+  APNS_TEAM_ID: z.string().min(1).optional(),
+  APNS_KEY_ID: z.string().min(1).optional(),
+  APNS_PRIVATE_KEY: z.string().min(1).optional(),
+  APNS_TOPIC: z.string().min(1).default('app.movy.aluno'),
+  VAPID_PUBLIC_KEY: z.string().min(1).optional(),
+  VAPID_PRIVATE_KEY: z.string().min(1).optional(),
+  VAPID_SUBJECT: z.string().min(1).optional(),
   FCM_PRIVATE_KEY: z.string().min(1).optional(),
   /** Worker de outbox (ms). 0 desliga o poller (útil em testes). */
   OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().min(0).max(600_000).default(5_000),
@@ -103,7 +110,12 @@ export const envSchema = z.object({
   STRAVA_WORKER_SECRET: z.string().min(32).optional(),
   STRAVA_SYNC_POLL_INTERVAL_MS: z.coerce.number().int().min(0).max(600_000).default(0),
   STRAVA_CONSENT_POLICY_VERSION: z.string().min(1).default('2026-12-09'),
-  MOVY_APP_STRAVA_REDIRECT: z.string().min(1).default('movy://integrations/strava'),
+  MOVY_APP_STRAVA_REDIRECT: z.string().url().default('movy://integracoes/strava'),
+  MOVY_WEB_STRAVA_REDIRECT: z
+    .string()
+    .url()
+    .startsWith('https://')
+    .default('https://painel.movy.app/integracoes/strava'),
   /** Optional auth for external/manual worker triggers. */
   CRON_SECRET: z.string().min(1).optional(),
 });
