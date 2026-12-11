@@ -130,7 +130,19 @@ O seed inclui 173 exercícios em português, com músculos primários e secundá
 
 Para envio a dispositivos reais, configure `PUSH_PROVIDER=fcm` ou `PUSH_PROVIDER=multi` e as credenciais de FCM, APNs e VAPID do ambiente conforme [`.env.example`](.env.example). Configure no painel a mesma chave pública VAPID usada no backend.
 
-Em um servidor persistente, `OUTBOX_POLL_INTERVAL_MS` controla a frequência do worker. Em serverless, configure um agendador externo para chamar `GET /v1/internal/notifications/tick` periodicamente, com `Authorization: Bearer <CRON_SECRET>`. A chamada processa a fila e agenda os avisos que já estão no horário.
+No ambiente de produção da Vercel, cadastre um segredo aleatório em `CRON_SECRET` e publique um novo deploy para carregar a variável. Guarde o mesmo valor no cofre da ferramenta externa.
+
+Na ferramenta externa, configure uma requisição **GET** a cada minuto, sem corpo, para `https://movy-api.vercel.app/v1/internal/notifications/tick`. Adicione o cabeçalho `Authorization: Bearer <CRON_SECRET>`, substituindo o marcador pela variável secreta da ferramenta. Permita até 60 segundos para a resposta. Em servidor persistente, `OUTBOX_POLL_INTERVAL_MS=0` desliga o processamento periódico interno se a ferramenta externa for a única responsável por chamar o worker.
+
+Para conferir a configuração, execute uma vez:
+
+```sh
+curl --fail-with-body --max-time 65 \
+  -H "Authorization: Bearer ${CRON_SECRET}" \
+  https://movy-api.vercel.app/v1/internal/notifications/tick
+```
+
+A resposta HTTP 200 contém `{ "processed": n }`. O número indica itens processados da fila, e zero é esperado quando não há itens prontos. HTTP 401 indica que o segredo está ausente, incorreto ou ainda não chegou ao deploy. A entrega no aparelho deve ser conferida no teste do app.
 
 
 O Android recebe apenas `data` no FCM, com `title`, `message`, `channelId`, `tipo` e `categoryId` quando aplicável. Chat inclui `sender` e o ID do interlocutor (`alunoId` ou `personalId`). O iOS recebe os campos de navegação na raiz do payload APNs e usa o endpoint de produção. Configure `APNS_TOPIC=app.movy.aluno`. O servidor agenda lembretes de aula apenas para o aluno. O lembrete do personal é local ao aparelho.

@@ -763,8 +763,8 @@ interface PublicRoutine {
 | POST | `/me/in-person-classes` | Bearer | PERSONAL | Agenda aula presencial |
 | GET | `/me/in-person-classes` | Bearer | PERSONAL | Lista aulas no intervalo |
 | GET | `/me/in-person-classes/{id}` | Bearer | PERSONAL | Detalhe da aula |
-| PATCH | `/me/in-person-classes/{id}` | Bearer | PERSONAL | Edita aula / status |
-| DELETE | `/me/in-person-classes/{id}` | Bearer | PERSONAL | Cancela aula (`CANCELLED`) |
+| PATCH | `/me/in-person-classes/{id}` | Bearer | Participante | Edita aula conforme o papel |
+| DELETE | `/me/in-person-classes/{id}` | Bearer | Participante | Cancela aula (`CANCELLED`) |
 | POST | `/me/workout-completions` | Bearer | qualquer | Check rápido de treino (aluno) |
 | DELETE | `/me/workout-completions/{id}` | Bearer | qualquer | Remove check (aluno) |
 | POST | `/students/{id}/workout-completions` | Bearer | PERSONAL | Check rápido pelo personal |
@@ -1163,10 +1163,12 @@ Query: `from`, `to` (obrigatórios, máx. 366 dias); `studentId?`, `status?`, `l
 
 **Resposta 200:** `PaginatedResponse<InPersonClassView>`.
 
-#### `GET|PATCH|DELETE /me/in-person-classes/{id}` — Bearer + `PERSONAL`
+#### `GET|PATCH|DELETE /me/in-person-classes/{id}` — Bearer
 
-- PATCH: ao menos um campo; pode mudar status (`SCHEDULED`/`COMPLETED`/`CANCELLED`/`NO_SHOW`).
-- DELETE: soft cancel → `CANCELLED` (idempotente).
+- GET: personal da aula.
+- PATCH: o personal pode editar os campos e o status. O aluno vinculado à aula pode alterar `startsAt`, `endsAt`, `location` ou cancelar com `status: "CANCELLED"`. Campos reservados ao personal retornam 403.
+- DELETE: o personal ou aluno da aula pode cancelar. Retorna status `CANCELLED` e aceita repetição.
+- Ao remarcar ou cancelar, o servidor avisa o outro participante. Avisos ao personal incluem `alunoId` no push nativo.
 
 ---
 

@@ -91,7 +91,7 @@ export class CalendarService {
       include: CLASS_INCLUDE,
     });
 
-    await this.notifyClass(created, NotificationType.CLASS_CREATED);
+    await this.notifyClass(created, NotificationType.CLASS_CREATED, trainerId);
     return this.serializeClass(created);
   }
 
@@ -141,7 +141,7 @@ export class CalendarService {
     return this.serializeClass(row);
   }
 
-  async patchInPersonClass(trainerId: string, classId: string, dto: PatchInPersonClassDto) {
+  async patchInPersonClass(actorId: string, classId: string, dto: PatchInPersonClassDto) {
     if (
       dto.studentId === undefined &&
       dto.startsAt === undefined &&
@@ -159,15 +159,22 @@ export class CalendarService {
     }
 
     const existing = await this.prisma.inPersonClass.findFirst({
-      where: { id: classId, trainerId },
+      where: { id: classId, OR: [{ trainerId: actorId }, { studentId: actorId }] },
     });
     if (!existing) {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'In-person class not found.');
     }
 
+    if (actorId !== existing.trainerId && (
+      dto.studentId !== undefined || dto.title !== undefined || dto.notes !== undefined
+      || (dto.status !== undefined && dto.status !== 'CANCELLED')
+    )) {
+      throw new AppException(HttpStatus.FORBIDDEN, ErrorCode.FORBIDDEN, 'Only the trainer can change these class fields.');
+    }
+
     const studentId = dto.studentId ?? existing.studentId;
     if (dto.studentId && dto.studentId !== existing.studentId) {
-      await this.relationshipsService.assertActiveLink(trainerId, dto.studentId);
+      await this.relationshipsService.assertActiveLink(existing.trainerId, dto.studentId);
     }
 
     const startsAt = dto.startsAt ? new Date(dto.startsAt) : existing.startsAt;
@@ -191,20 +198,20 @@ export class CalendarService {
     });
 
     if (updated.status === 'CANCELLED' && existing.status !== 'CANCELLED') {
-      await this.notifyClass(updated, NotificationType.CLASS_CANCELLED);
+      await this.notifyClass(updated, NotificationType.CLASS_CANCELLED, actorId);
     } else if (updated.status === 'SCHEDULED' && (
       updated.startsAt.getTime() !== existing.startsAt.getTime()
       || updated.endsAt.getTime() !== existing.endsAt.getTime()
       || updated.location !== existing.location || updated.studentId !== existing.studentId
     )) {
-      await this.notifyClass(updated, NotificationType.CLASS_UPDATED);
+      await this.notifyClass(updated, NotificationType.CLASS_UPDATED, actorId);
     }
     return this.serializeClass(updated);
   }
 
-  async cancelInPersonClass(trainerId: string, classId: string) {
+  async cancelInPersonClass(actorId: string, classId: string) {
     const existing = await this.prisma.inPersonClass.findFirst({
-      where: { id: classId, trainerId },
+      where: { id: classId, OR: [{ trainerId: actorId }, { studentId: actorId }] },
       include: CLASS_INCLUDE,
     });
     if (!existing) {
@@ -221,21 +228,25 @@ export class CalendarService {
       include: CLASS_INCLUDE,
     });
 
-    await this.notifyClass(updated, NotificationType.CLASS_CANCELLED);
+    await this.notifyClass(updated, NotificationType.CLASS_CANCELLED, actorId);
     return this.serializeClass(updated);
   }
 
-  private async notifyClass(item: ClassWithParticipants, type: NotificationType) {
+  private async notifyClass(item: ClassWithParticipants, type: NotificationType, actorId: string) {
+    const fromTrainer = actorId === item.trainerId;
+    const sender = fromTrainer ? item.trainer : item.student;
+    const recipient = fromTrainer ? item.student : item.trainer;
     const date = new Intl.DateTimeFormat('pt-BR', {
       dateStyle: 'short', timeStyle: 'short', timeZone: await this.getTrainerTimezone(item.trainerId),
     }).format(item.startsAt);
-    await this.notifications.enqueue(item.studentId, type, {
-      senderId: item.trainerId,
+    await this.notifications.enqueue(recipient.id, type, {
+      senderId: actorId,
+      ...(!fromTrainer ? { traineeId: item.studentId } : {}),
       classId: item.id,
       startsAt: item.startsAt.toISOString(),
       message: type === NotificationType.CLASS_CANCELLED
-        ? `${item.trainer.name} cancelou a aula de ${date}`
-        : `Aula com ${item.trainer.name}, ${date}${item.location ? ` · ${item.location}` : ''}`,
+        ? `${sender.name} cancelou a aula de ${date}`
+        : `Aula com ${sender.name}, ${date}${item.location ? ` · ${item.location}` : ''}`,
     }, `${type}:${item.id}:${item.updatedAt.toISOString()}`);
   }
 
