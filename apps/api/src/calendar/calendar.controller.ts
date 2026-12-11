@@ -70,9 +70,10 @@ export class CalendarController {
   }
 
   @Patch('me/in-person-classes/:id')
-  @Roles(UserRole.PERSONAL)
-  @ApiOperation({ summary: 'Update an in-person class (schedule, status, notes)' })
+  @Roles(UserRole.PERSONAL, UserRole.TRAINEE)
+  @ApiOperation({ summary: 'Update a class as its trainer or reschedule/cancel it as its student' })
   @ApiResponse({ status: 200, description: 'In-person class updated' })
+  @ApiResponse({ status: 403, description: 'Student tried to change a trainer-only field' })
   @ApiResponse({ status: 404, description: 'Not found' })
   patchInPersonClass(
     @CurrentUser() user: AuthUser,
@@ -83,9 +84,9 @@ export class CalendarController {
   }
 
   @Delete('me/in-person-classes/:id')
-  @Roles(UserRole.PERSONAL)
+  @Roles(UserRole.PERSONAL, UserRole.TRAINEE)
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Cancel an in-person class (soft cancel, idempotent)' })
+  @ApiOperation({ summary: 'Cancel an in-person class as either participant (idempotent)' })
   @ApiResponse({ status: 200, description: 'In-person class cancelled' })
   @ApiResponse({ status: 404, description: 'Not found' })
   cancelInPersonClass(

@@ -1459,6 +1459,9 @@
           "200": {
             "description": "In-person class updated"
           },
+          "403": {
+            "description": "Student tried to change a trainer-only field"
+          },
           "404": {
             "description": "Not found"
           }
@@ -1468,7 +1471,7 @@
             "bearer": []
           }
         ],
-        "summary": "Update an in-person class (schedule, status, notes)",
+        "summary": "Update a class as its trainer or reschedule/cancel it as its student",
         "tags": [
           "Calendar"
         ]
@@ -1498,7 +1501,7 @@
             "bearer": []
           }
         ],
-        "summary": "Cancel an in-person class (soft cancel, idempotent)",
+        "summary": "Cancel an in-person class as either participant (idempotent)",
         "tags": [
           "Calendar"
         ]

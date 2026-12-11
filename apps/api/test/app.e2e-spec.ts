@@ -2158,6 +2158,36 @@ describe('Movy Backend MVP (e2e)', () => {
     expect(createdClass.body.student.id).toBe(student.id);
     expect(createdClass.body.title).toBe('Aula presencial');
 
+    const classPath = `/v1/me/in-person-classes/${createdClass.body.id}`;
+    await request(app.getHttpServer())
+      .patch(classPath)
+      .set('Authorization', `Bearer ${stranger.accessToken}`)
+      .send({ location: 'Outro local' })
+      .expect(404);
+    await request(app.getHttpServer())
+      .patch(classPath)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ status: 'COMPLETED' })
+      .expect(403);
+    await request(app.getHttpServer())
+      .patch(classPath)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ location: 'Studio B' })
+      .expect(200);
+
+    const classNotices = await prisma.outboxNotification.findMany({
+      where: { payload: { path: ['classId'], equals: createdClass.body.id } },
+    });
+    expect(classNotices).toHaveLength(2);
+    expect(classNotices).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'CLASS_CREATED', userId: student.id }),
+      expect.objectContaining({
+        type: 'CLASS_UPDATED',
+        userId: trainer.id,
+        payload: expect.objectContaining({ traineeId: student.id, senderId: student.id }),
+      }),
+    ]));
+
     const patched = await request(app.getHttpServer())
       .patch(`/v1/me/in-person-classes/${createdClass.body.id}`)
       .set('Authorization', `Bearer ${trainer.accessToken}`)
@@ -2276,15 +2306,20 @@ describe('Movy Backend MVP (e2e)', () => {
 
     const cancelled = await request(app.getHttpServer())
       .delete(`/v1/me/in-person-classes/${createdClass.body.id}`)
-      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
       .expect(200);
     expect(cancelled.body.status).toBe('CANCELLED');
 
     const cancelledAgain = await request(app.getHttpServer())
       .delete(`/v1/me/in-person-classes/${createdClass.body.id}`)
-      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
       .expect(200);
     expect(cancelledAgain.body.status).toBe('CANCELLED');
+    const cancellationNotices = await prisma.outboxNotification.findMany({
+      where: { type: 'CLASS_CANCELLED', payload: { path: ['classId'], equals: createdClass.body.id } },
+    });
+    expect(cancellationNotices).toHaveLength(1);
+    expect(cancellationNotices[0].userId).toBe(trainer.id);
   });
 
   it('Test 16: Quick-check workout completion for STRENGTH and RUNNING', async () => {
