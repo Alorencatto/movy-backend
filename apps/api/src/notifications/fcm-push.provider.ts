@@ -39,14 +39,13 @@ export class FcmPushProvider implements PushProvider {
         body: JSON.stringify({
           message: {
             token: message.token,
-            notification: {
+            android: { priority: 'HIGH' },
+            data: {
+              ...message.data,
               title: message.title,
-              body: message.body,
-            },
-            data: message.data,
-            android: {
-              priority: 'HIGH',
-              notification: { channel_id: message.channel, tag: message.tag },
+              message: message.body,
+              ...(message.channel ? { channelId: message.channel } : {}),
+              ...(message.categoryId ? { categoryId: message.categoryId } : {}),
             },
           },
         }),
@@ -59,9 +58,8 @@ export class FcmPushProvider implements PushProvider {
         event: 'push.failed',
         provider: 'fcm',
         status: response.status,
-
       });
-      throw new PushDeliveryError(response.status, response.status === 404 || errorBody.includes('UNREGISTERED'));
+      throw new PushDeliveryError(response.status, response.status === 404 && errorBody.includes('UNREGISTERED'));
     }
 
     const payload = (await response.json()) as { name?: string };

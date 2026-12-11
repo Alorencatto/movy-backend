@@ -13,12 +13,12 @@ const routes: Record<string, { topic: keyof typeof defaultPreferences; tipo: str
   CLASS_UPDATED: { topic: 'aula', tipo: 'aula', channel: 'agenda', title: 'Aula remarcada' },
   CLASS_CANCELLED: { topic: 'aula', tipo: 'aula', channel: 'agenda', title: 'Aula cancelada' },
   CLASS_REMINDER: { topic: 'aula', tipo: 'aula', channel: 'agenda', title: 'Aula em 1 hora' },
-  WORKOUT_SESSION_COMPLETED: { topic: 'sessao', tipo: 'treino', channel: 'treinos', title: 'Treino concluído' },
-  RUN_SESSION_COMPLETED: { topic: 'sessao', tipo: 'treino', channel: 'treinos', title: 'Corrida concluída' },
-  WORKOUT_MARKED_DONE: { topic: 'sessao', tipo: 'treino', channel: 'treinos', title: 'Treino marcado como feito' },
+  WORKOUT_SESSION_COMPLETED: { topic: 'sessao', tipo: 'sessao', channel: 'treinos', title: 'Treino concluído' },
+  RUN_SESSION_COMPLETED: { topic: 'sessao', tipo: 'sessao', channel: 'treinos', title: 'Corrida concluída' },
+  WORKOUT_MARKED_DONE: { topic: 'sessao', tipo: 'sessao', channel: 'treinos', title: 'Treino marcado como feito' },
   LINK_CREATED: { topic: 'conta', tipo: 'vinculo', channel: 'conta', title: 'Aluno entrou' },
   LINK_ENDED: { topic: 'conta', tipo: 'vinculo', channel: 'conta', title: 'Vínculo encerrado' },
-  INACTIVE_STUDENT: { topic: 'parado', tipo: 'vinculo', channel: 'conta', title: 'Aluno parado' },
+  INACTIVE_STUDENT: { topic: 'parado', tipo: 'parado', channel: 'treinos', title: 'Aluno parado' },
   STRAVA_REVIEW: { topic: 'conta', tipo: 'strava', channel: 'conta', title: 'Corrida importada do Strava' },
 };
 
@@ -41,12 +41,24 @@ export function presentNotification(type: string, payload: Record<string, unknow
   if (data.classId) tag = `aula-${data.classId}`;
   if (data.sessionId) tag = `sessao-${data.sessionId}`;
 
+  const chat = route.tipo === 'chat';
+  const title = typeof payload.title === 'string' ? payload.title : route.title;
+  if (chat) {
+    data.sender = title;
+    if (payload.senderId === studentId) delete data.personalId;
+  }
+  if (studentId && (!chat || payload.senderId === studentId)) data.alunoId = studentId;
+  const androidCategories: Record<string, string> = {
+    chat: 'movy_mensagem', sessao: 'movy_treino', parado: 'movy_parado',
+  };
+
   return {
     ...route,
+    categoryId: androidCategories[route.tipo],
     data,
     url,
     tag,
-    title: typeof payload.title === 'string' ? payload.title : route.title,
+    title,
     body: typeof payload.message === 'string' ? payload.message : 'Você tem uma atualização no Movy.',
   };
 }

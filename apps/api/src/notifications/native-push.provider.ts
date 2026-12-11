@@ -36,13 +36,10 @@ export class NativePushProvider implements PushProvider {
   async send(message: PushMessage): Promise<{ providerMessageId: string | null }> {
     switch (message.platform) {
       case 'IOS': {
-        let result = await this.apns(message, 'api.push.apple.com');
-        if (result.reason === 'BadDeviceToken') {
-          result = await this.apns(message, 'api.sandbox.push.apple.com');
-        }
+        const result = await this.apns(message, 'api.push.apple.com');
         if (result.status !== 200) {
           throw new PushDeliveryError(result.status, result.status === 410
-            || result.reason === 'Unregistered' || result.reason === 'BadDeviceToken');
+            || result.reason === 'Unregistered');
         }
         return { providerMessageId: result.id };
       }

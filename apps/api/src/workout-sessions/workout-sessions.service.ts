@@ -474,8 +474,8 @@ export class WorkoutSessionsService {
             sessionId: saved.id,
             traineeId: userId,
             workoutName: saved.workoutNameSnapshot,
-            title: `${saved.workoutNameSnapshot} concluído`,
-            message: `${Math.round((finishedAt.getTime() - startedAt.getTime()) / 60_000)} min · ${saved.exercises.reduce((total, exercise) => total + exercise.sets.length, 0)} séries${saved.effortRating ? ` · esforço ${saved.effortRating}/10` : ''}`,
+            title: `${(await this.prisma.user.findUnique({ where: { id: userId }, select: { name: true } }))?.name ?? 'Seu aluno'} terminou ${saved.workoutNameSnapshot}`,
+            message: [saved.effortRating ? `Esforço ${saved.effortRating}.` : '', saved.feedback].filter(Boolean).join(' '),
           },
           `strength-completed:${saved.id}`,
         );
