@@ -258,6 +258,7 @@ export class ChatService {
       senderId: userId,
       personalId: thread.trainerId,
       traineeId: thread.studentId,
+      title: (await this.prisma.user.findUnique({ where: { id: userId }, select: { name: true } }))?.name,
       message: body.slice(0, 120) || attachmentPreview,
     });
 

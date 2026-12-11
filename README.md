@@ -128,6 +128,9 @@ O seed inclui 173 exercícios em português, com músculos primários e secundá
 
 ### Worker de notificações
 
-Para envio a dispositivos reais, configure `PUSH_PROVIDER=multi` e as credenciais de FCM, APNs e VAPID do ambiente conforme [`.env.example`](.env.example). Configure no painel a mesma chave pública VAPID usada no backend.
+Para envio a dispositivos reais, configure `PUSH_PROVIDER=fcm` ou `PUSH_PROVIDER=multi` e as credenciais de FCM, APNs e VAPID do ambiente conforme [`.env.example`](.env.example). Configure no painel a mesma chave pública VAPID usada no backend.
 
 Em um servidor persistente, `OUTBOX_POLL_INTERVAL_MS` controla a frequência do worker. Em serverless, configure um agendador externo para chamar `GET /v1/internal/notifications/tick` periodicamente, com `Authorization: Bearer <CRON_SECRET>`. A chamada processa a fila e agenda os avisos que já estão no horário.
+
+
+O Android recebe apenas `data` no FCM, com `title`, `message`, `channelId`, `tipo` e `categoryId` quando aplicável. Chat inclui `sender` e o ID do interlocutor (`alunoId` ou `personalId`). O iOS recebe os campos de navegação na raiz do payload APNs e usa o endpoint de produção. Configure `APNS_TOPIC=app.movy.aluno`. O servidor agenda lembretes de aula apenas para o aluno. O lembrete do personal é local ao aparelho.

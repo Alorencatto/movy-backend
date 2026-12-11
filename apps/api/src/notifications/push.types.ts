@@ -11,6 +11,7 @@ export interface PushMessage {
   url?: string;
   tag?: string;
   channel?: string;
+  categoryId?: string;
   badge?: number;
 }
 

@@ -1880,7 +1880,7 @@ As mensagens retornam `attachments` (array vazio quando não houver) e `deletedA
 
 `GET /me/notification-preferences` retorna as chaves `chat`, `treino`, `aula`, `sessao`, `parado` e `conta`. Todas vêm ligadas por padrão, exceto `parado`. Envie um subconjunto em `PATCH /me/notification-preferences` para atualizar. Uma preferência desligada vale para todos os dispositivos do usuário.
 
-Em `POST /me/device-tokens`, registre o token nativo para `IOS` ou `ANDROID`. Para `WEB`, envie a inscrição Web Push como string JSON no campo `token`. O iOS recebe os campos de navegação na raiz, e o Android em `data`. A notificação do navegador inclui a rota do painel em `url`.
+Em `POST /me/device-tokens`, registre o token nativo para `IOS` ou `ANDROID`. Para `WEB`, envie a inscrição Web Push como string JSON no campo `token`. O iOS recebe os campos de navegação na raiz, e o Android usa apenas `data`, com todos os valores como strings. No FCM, o título vai em `title` e o texto em `message`. Chat inclui `sender` e `alunoId` ou `personalId`. Sessões usam `tipo=sessao` e inatividade usa `tipo=parado`. A notificação do navegador inclui a rota do painel em `url`.
 
 #### `POST /chat/threads/{threadId}/messages/{messageId}/report` — Bearer
 

@@ -206,7 +206,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
         : null;
       if (!current || current.status !== 'SCHEDULED' || current.startsAt <= new Date()
         || current.startsAt.toISOString() !== payload.startsAt
-        || current.studentId !== payload.classStudentId || current.location !== payload.classLocation) {
+        || current.studentId !== userId || current.studentId !== payload.classStudentId || current.location !== payload.classLocation) {
         await this.finishItem(id, false);
         return;
       }
@@ -297,14 +297,12 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     });
     for (const item of upcoming) {
       const startsAt = item.startsAt.toISOString();
-      for (const [id, name] of [[item.studentId, item.trainer.name], [item.trainerId, item.student.name]]) {
-        await this.enqueue(id, NotificationType.CLASS_REMINDER, {
-          classId: item.id, startsAt, classStudentId: item.studentId, classLocation: item.location,
-          message: `Com ${name}${item.location ? ` · ${item.location}` : ''}`,
-        }, `class-reminder:${id}:${createHash('sha256').update(
-          JSON.stringify([item.id, startsAt, item.studentId, item.location]),
-        ).digest('hex')}`);
-      }
+      await this.enqueue(item.studentId, NotificationType.CLASS_REMINDER, {
+        classId: item.id, startsAt, classStudentId: item.studentId, classLocation: item.location,
+        message: `Com ${item.trainer.name}${item.location ? ` · ${item.location}` : ''}`,
+      }, `class-reminder:${item.studentId}:${createHash('sha256').update(
+        JSON.stringify([item.id, startsAt, item.studentId, item.location]),
+      ).digest('hex')}`);
     }
 
     const today = await this.prisma.$queryRaw<{ userId: string; workoutId: string; name: string; day: string }[]>`

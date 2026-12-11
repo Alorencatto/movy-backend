@@ -18,16 +18,14 @@ import { PUSH_PROVIDER } from './push.types';
     NativePushProvider,
     {
       provide: PUSH_PROVIDER,
-      inject: [ConfigService, NoopPushProvider, FcmPushProvider, NativePushProvider],
+      inject: [ConfigService, NoopPushProvider, NativePushProvider],
       useFactory: (
         configService: ConfigService<EnvConfig, true>,
         noop: NoopPushProvider,
-        fcm: FcmPushProvider,
         native: NativePushProvider,
       ) => {
         const provider = configService.get('PUSH_PROVIDER', { infer: true });
-        if (provider === 'multi') return native;
-        return provider === 'fcm' ? fcm : noop;
+        return provider === 'noop' ? noop : native;
       },
     },
   ],
