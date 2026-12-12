@@ -5,6 +5,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Patch,
   Put,
   UploadedFile,
   UseInterceptors,
@@ -20,7 +21,7 @@ import {
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { type AuthUser, CurrentUser } from '../common/auth/decorators';
-import { DeleteAccountDto, SetAvatarFromMediaDto } from './dto/users.dto';
+import { DeleteAccountDto, SetAvatarFromMediaDto, UpdateMeDto } from './dto/users.dto';
 import { UsersService } from './users.service';
 
 @ApiTags('Users')
@@ -34,6 +35,14 @@ export class UsersController {
   @ApiResponse({ status: 200, description: 'Authenticated user profile' })
   async getMe(@CurrentUser() user: AuthUser) {
     return this.usersService.getMe(user.id);
+  }
+
+  @Patch('me')
+  @ApiOperation({ summary: 'Update own display name and/or CREF' })
+  @ApiResponse({ status: 200, description: 'Profile updated' })
+  @ApiResponse({ status: 400, description: 'Validation error' })
+  async patchMe(@CurrentUser() user: AuthUser, @Body() dto: UpdateMeDto) {
+    return this.usersService.updateMe(user.id, dto);
   }
 
   @Put('me/avatar')

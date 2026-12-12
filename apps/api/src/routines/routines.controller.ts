@@ -1,11 +1,13 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Put,
   Query,
@@ -17,6 +19,7 @@ import {
   ApplyRoutineTemplateDto,
   CopyRoutineDto,
   CreateRoutineDto,
+  RenameRoutineTemplateDto,
   ReplaceRoutineDto,
   ListRoutinesQueryDto,
   RoutineStatusResponseDto,
@@ -65,6 +68,36 @@ export class RoutinesController {
     @Body() dto: ApplyRoutineTemplateDto,
   ) {
     return this.routinesService.applyTemplate(user.id, id, dto);
+  }
+
+  @Patch('routine-templates/:id')
+  @Roles(UserRole.PERSONAL)
+  @ApiOperation({ summary: 'Rename a TEMPLATE owned by the authenticated personal (name only)' })
+  @ApiResponse({ status: 200, description: 'Template renamed' })
+  @ApiResponse({ status: 404, description: 'Template not found or owned by another author' })
+  renameTemplate(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: RenameRoutineTemplateDto,
+  ) {
+    return this.routinesService.renameTemplate(user.id, id, dto);
+  }
+
+  @Delete('routine-templates/:id')
+  @Roles(UserRole.PERSONAL)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Delete a TEMPLATE owned by the authenticated personal',
+    description:
+      'Hard-deletes the template only. Assigned student plans previously applied from it are untouched.',
+  })
+  @ApiResponse({ status: 200, description: 'Template deleted' })
+  @ApiResponse({ status: 404, description: 'Template not found or owned by another author' })
+  deleteTemplate(
+    @CurrentUser() user: AuthUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.routinesService.deleteTemplate(user.id, id);
   }
 
   @Get('students/:id/routines')

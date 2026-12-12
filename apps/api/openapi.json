@@ -394,6 +394,46 @@
         ]
       }
     },
+    "/v1/auth/password/change": {
+      "post": {
+        "operationId": "AuthController_changePassword",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangePasswordResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "CURRENT_PASSWORD_INVALID or validation error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Change password while authenticated; revokes all refresh sessions",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
     "/v1/me": {
       "get": {
         "operationId": "UsersController_getMe",
@@ -409,6 +449,37 @@
           }
         ],
         "summary": "Get authenticated user profile and roles",
+        "tags": [
+          "Users"
+        ]
+      },
+      "patch": {
+        "operationId": "UsersController_patchMe",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Profile updated"
+          },
+          "400": {
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Update own display name and/or CREF",
         "tags": [
           "Users"
         ]
@@ -2058,6 +2129,79 @@
           }
         ],
         "summary": "Apply a TEMPLATE routine to an actively linked student as DRAFT",
+        "tags": [
+          "Routines"
+        ]
+      }
+    },
+    "/v1/routine-templates/{id}": {
+      "patch": {
+        "operationId": "RoutinesController_renameTemplate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameRoutineTemplateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Template renamed"
+          },
+          "404": {
+            "description": "Template not found or owned by another author"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Rename a TEMPLATE owned by the authenticated personal (name only)",
+        "tags": [
+          "Routines"
+        ]
+      },
+      "delete": {
+        "description": "Hard-deletes the template only. Assigned student plans previously applied from it are untouched.",
+        "operationId": "RoutinesController_deleteTemplate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Template deleted"
+          },
+          "404": {
+            "description": "Template not found or owned by another author"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Delete a TEMPLATE owned by the authenticated personal",
         "tags": [
           "Routines"
         ]
@@ -5161,6 +5305,54 @@
           "reset"
         ]
       },
+      "ChangePasswordDto": {
+        "type": "object",
+        "properties": {
+          "currentPassword": {
+            "type": "string",
+            "description": "Current account password"
+          },
+          "newPassword": {
+            "type": "string",
+            "example": "N3wStr0ngP@ss!",
+            "minLength": 8,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "currentPassword",
+          "newPassword"
+        ]
+      },
+      "ChangePasswordResponseDto": {
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "changed"
+        ]
+      },
+      "UpdateMeDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 120,
+            "example": "Ana Personal"
+          },
+          "cref": {
+            "type": "object",
+            "nullable": true,
+            "example": "123456-G/SP",
+            "description": "CREF do personal; envie null para limpar"
+          }
+        }
+      },
       "DeleteAccountDto": {
         "type": "object",
         "properties": {
@@ -5463,6 +5655,30 @@
             "type": "string",
             "format": "date-time"
           },
+          "name": {
+            "type": "string",
+            "nullable": true,
+            "description": "Guest name from invitation creation"
+          },
+          "goal": {
+            "type": "string",
+            "enum": [
+              "HYPERTROPHY",
+              "WEIGHT_LOSS",
+              "CONDITIONING",
+              "RUNNING",
+              "HEALTH",
+              "OTHER"
+            ],
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING"
+            ],
+            "description": "Always PENDING in this listing"
+          },
           "inviteeEmail": {
             "type": "string",
             "format": "email",
@@ -5487,6 +5703,9 @@
           "id",
           "expiresAt",
           "createdAt",
+          "name",
+          "goal",
+          "status",
           "inviteeEmail",
           "emailDeliveryStatus",
           "lastEmailSentAt"
@@ -6236,6 +6455,20 @@
         },
         "required": [
           "traineeId"
+        ]
+      },
+      "RenameRoutineTemplateDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 150,
+            "example": "Hipertrofia ABC"
+          }
+        },
+        "required": [
+          "name"
         ]
       },
       "ReplaceRoutineDto": {
@@ -7303,6 +7536,11 @@
             ],
             "nullable": true
           },
+          "estimatedDurationMinutes": {
+            "type": "number",
+            "description": "Server-computed estimated duration in minutes from prescribed content (BUG-03).",
+            "example": 42
+          },
           "exercises": {
             "type": "array",
             "items": {
@@ -7320,6 +7558,7 @@
           "name",
           "position",
           "modality",
+          "estimatedDurationMinutes",
           "exercises",
           "segments"
         ]

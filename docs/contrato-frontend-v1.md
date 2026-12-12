@@ -294,6 +294,8 @@ interface AuthUserSummary {
   status: UserStatus;       // hoje sempre 'ACTIVE'
   roles: UserRole[];        // não confie na ordem
   createdAt: string;        // ISO
+  /** CREF do personal; null quando ausente. Presente em GET/PATCH /me. */
+  cref?: string | null;
 }
 
 interface AuthSessionResponse {
@@ -334,6 +336,11 @@ interface PendingInvitation {
   id: string;
   expiresAt: string;
   createdAt: string;
+  /** Nome informado na criação do convite (cartão em Alunos → Convites). */
+  name: string | null;
+  goal: StudentGoal | null;
+  /** Sempre `PENDING` nesta listagem (não inclui aceitos/revogados/expirados). */
+  status: 'PENDING';
   inviteeEmail: string | null;
   emailDeliveryStatus: EmailDeliveryStatus;
   lastEmailSentAt: string | null;
@@ -458,6 +465,10 @@ interface RoutineSummary {
   revision: number;
   createdAt: string;
   updatedAt: string;
+  /** Quantidade de treinos no plano/modelo (cartão /treinos). */
+  workoutCount: number;
+  /** Soma das estimatedDurationMinutes de cada treino (calculada no servidor). */
+  estimatedDurationMinutes: number;
 }
 
 interface PlannedSetView {
@@ -505,6 +516,8 @@ interface RoutineWorkoutView {
   position: number;
   modality: WorkoutModality;
   runType: RunWorkoutType | null;
+  /** Duração estimada em minutos, calculada no servidor a partir da prescrição (BUG-03). */
+  estimatedDurationMinutes: number;
   exercises: RoutineExerciseView[];
   segments: WorkoutSegmentView[];
 }
@@ -519,6 +532,8 @@ interface RoutineDetail {
   revision: number;
   createdAt: string;
   updatedAt: string;
+  /** Soma das estimatedDurationMinutes dos treinos. */
+  estimatedDurationMinutes: number;
   workouts: RoutineWorkoutView[];
 }
 ```
@@ -526,6 +541,14 @@ interface RoutineDetail {
 > `RoutineDetail` não traz músculos, mídia, nome do autor nem nome do aluno. Para a tela de execução, use o **offline package**, que traz o exercício mais completo.
 >
 > Treinos `RUNNING` usam `segments` (com `REPEAT_GROUP` aninhando folhas). Treinos `STRENGTH` usam `exercises`/`plannedSets` como antes. Execução de corrida: `POST /me/run-sessions` e integração Strava — ver [`docs/spec-strava-integracao-v1.md`](./spec-strava-integracao-v1.md).
+>
+> #### Duração estimada (BUG-03) — fonte única no servidor
+>
+> `estimatedDurationMinutes` é **calculado na leitura** a partir do conteúdo prescrito (não é persistido). Mesmo conteúdo ⇒ mesmo número em modelo, editor, plano e link público.
+>
+> - **Musculação:** para cada série planejada, `execução + descanso`, com `execução = targetSeconds` ou `targetReps × 3s` ou `40s` (fallback); `descanso = plannedSets[].restSeconds` ou `restSeconds` do exercício ou `60s`.
+> - **Corrida:** soma dos segmentos folha; `REPEAT_GROUP` multiplica os filhos por `repeatCount`. Folha: `targetDurationSeconds`, senão `distância_km × pace` (média min/max, ou o disponível, ou `360s/km` = 6:00).
+> - Resultado: `ceil(totalSeconds / 60)`.
 
 ### 3.5 Execução e sessões
 
@@ -542,6 +565,7 @@ interface AvailableWorkoutItem {
   authorId: string;
   exerciseCount: number;
   segmentCount: number; // segmentos raiz
+  estimatedDurationMinutes: number; // BUG-03, mesma regra do detalhe
 }
 
 interface ExerciseLastLoad {
@@ -562,6 +586,7 @@ interface OfflinePackage {
     position: number;
     modality: WorkoutModality;
     runType: RunWorkoutType | null;
+    estimatedDurationMinutes: number;
     segments: WorkoutSegmentView[];
     exercises: Array<{
       id: string;             // id do item "workout_exercise"
@@ -782,7 +807,11 @@ interface PublicRoutine {
 | GET | `/me/routines` | Bearer | qualquer | Rotinas ASSIGNED do usuário |
 | POST | `/me/routines` | Bearer | qualquer | Cria rotina ASSIGNED própria |
 | GET | `/me/routine-templates` | Bearer | PERSONAL | Lista modelos TEMPLATE |
+| PATCH | `/routine-templates/{id}` | Bearer | PERSONAL | Renomeia modelo (só nome) |
+| DELETE | `/routine-templates/{id}` | Bearer | PERSONAL | Exclui modelo (não afeta planos aplicados) |
 | POST | `/routine-templates/{id}/apply` | Bearer | PERSONAL | Aplica template a aluno (DRAFT) |
+| PATCH | `/me` | Bearer | qualquer | Atualiza nome e/ou CREF |
+| POST | `/auth/password/change` | Bearer | qualquer | Troca senha (exige senha atual) |
 | GET | `/students/{id}/routines` | Bearer | PERSONAL | Rotinas do personal para o aluno |
 | POST | `/students/{id}/routines` | Bearer | PERSONAL | Cria rotina para aluno |
 | GET | `/routines/{id}` | Bearer | qualquer | Detalhe da rotina |
@@ -938,7 +967,34 @@ Erros: `400 RESET_TOKEN_INVALID` (token vencido, já utilizado ou inválido), `4
 
 #### `GET /me` — Bearer
 
-**Resposta 200:** `UserProfile` (inclui `avatar: ProfileAvatarView | null`).
+**Resposta 200:** `UserProfile` (inclui `avatar: ProfileAvatarView | null` e `cref: string | null`).
+
+#### `PATCH /me` — Bearer
+
+Atualiza o próprio perfil. Campos omitidos são preservados.
+
+```json
+{ "name": "Ana Personal", "cref": "123456-G/SP" }
+```
+
+- `name`: 2–120 caracteres.
+- `cref`: formato `####-G/UF` ou `####-P/UF` (4–6 dígitos); `null` limpa.
+- Só a própria conta (não há rota para editar outro usuário).
+
+**Resposta 200:** `UserProfile`.
+
+#### `POST /auth/password/change` — Bearer
+
+Troca de senha autenticada. Revoga todas as refresh sessions (é preciso logar de novo).
+
+```json
+{ "currentPassword": "Str0ngP@ssw0rd!", "newPassword": "N3wStr0ngP@ss!" }
+```
+
+- `newPassword`: mesmas regras do cadastro (8–128).
+- Senha atual incorreta → `400` com `ErrorCode.CURRENT_PASSWORD_INVALID` (nada é alterado).
+
+**Resposta 200:** `{ "changed": true }`.
 
 #### `PUT /me/avatar` — Bearer
 
@@ -1599,7 +1655,19 @@ Erros:
 
 Lista rotinas `kind=TEMPLATE` do autor. Query: `limit`, `cursor`.
 
-**Resposta 200:** `PaginatedResponse<RoutineSummary>`.
+**Resposta 200:** `PaginatedResponse<RoutineSummary>` (inclui `name`, `workoutCount`, `estimatedDurationMinutes`).
+
+#### `PATCH /routine-templates/{id}` — Bearer + `PERSONAL`
+
+Renomeia o modelo. Body: `{ "name": "Novo nome" }` (2–150). Não altera o conteúdo prescrito.
+
+**Resposta 200:** `RoutineSummary`. Modelo de outro autor → `404`.
+
+#### `DELETE /routine-templates/{id}` — Bearer + `PERSONAL`
+
+Exclui fisicamente o `TEMPLATE` do autor. Planos `ASSIGNED` já aplicados a alunos **não** são alterados (são clones independentes).
+
+**Resposta 200:** `{ "deleted": true, "id": "<uuid>" }`. Modelo de outro autor → `404`.
 
 #### `POST /routine-templates/{id}/apply` — Bearer + `PERSONAL`
 

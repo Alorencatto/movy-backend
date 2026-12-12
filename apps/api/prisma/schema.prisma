@@ -202,6 +202,8 @@ model User {
   name          String     @db.VarChar(120)
   email         String     @unique @db.VarChar(255)
   passwordHash  String     @map("password_hash") @db.Text
+  /// Conselho Regional de Educação Física (personal). Optional; format validated in API.
+  cref          String?    @db.VarChar(32)
   status        UserStatus @default(ACTIVE)
   avatarMediaId String?    @map("avatar_media_id") @db.Uuid
   timezone      String     @default("America/Sao_Paulo") @db.VarChar(64)
@@ -349,17 +351,19 @@ model Invitation {
 }
 
 model Exercise {
-  searchText   String         @default("") @map("search_text") @db.Text
-  id           String         @id @default(uuid()) @db.Uuid
-  ownerId      String?        @map("owner_id") @db.Uuid
-  name         String         @db.VarChar(150)
-  instructions String?        @db.Text
-  category     String         @db.VarChar(80)
-  exerciseType ExerciseType   @map("exercise_type")
-  videoUrl     String?        @map("video_url") @db.VarChar(2048)
-  status       ExerciseStatus @default(ACTIVE)
-  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  searchText     String         @default("") @map("search_text") @db.Text
+  /// lower(unaccent(trimmed name)) — maintained by DB trigger; unique among ACTIVE globals.
+  nameNormalized String         @default("") @map("name_normalized") @db.VarChar(150)
+  id             String         @id @default(uuid()) @db.Uuid
+  ownerId        String?        @map("owner_id") @db.Uuid
+  name           String         @db.VarChar(150)
+  instructions   String?        @db.Text
+  category       String         @db.VarChar(80)
+  exerciseType   ExerciseType   @map("exercise_type")
+  videoUrl       String?        @map("video_url") @db.VarChar(2048)
+  status         ExerciseStatus @default(ACTIVE)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   owner            User?             @relation("ExerciseOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   muscles          ExerciseMuscle[]
@@ -369,6 +373,7 @@ model Exercise {
 
   @@index([ownerId, status], map: "idx_exercises_owner_status")
   @@index([category, status], map: "idx_exercises_category_status")
+  @@index([nameNormalized], map: "idx_exercises_name_normalized")
   @@map("exercises")
 }
 

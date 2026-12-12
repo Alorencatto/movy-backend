@@ -4,6 +4,7 @@ import { ExerciseType, MuscleRole, PrismaClient } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { validateEnv, type EnvConfig } from '../src/config/env.schema';
+import { normalizeExerciseName, titleCaseExerciseName } from '../src/exercises/exercise-name.util';
 import { BlobStorageProvider } from '../src/media/storage/blob-storage.provider';
 import { LocalStorageProvider } from '../src/media/storage/local-storage.provider';
 import { S3StorageProvider } from '../src/media/storage/s3-storage.provider';
@@ -84,36 +85,53 @@ async function seed(): Promise<void> {
       }
       await storage.save(storageKey, bytes);
 
+      const canonicalName = titleCaseExerciseName(name);
       const details = {
-        name,
+        name: canonicalName,
         category: category === 'stretching' ? 'mobility'
           : category === 'cardio' ? 'cardio' : muscleMap[primary[0]][2],
-        exerciseType: category === 'stretching' || name.startsWith('Prancha') ? ExerciseType.TIME
+        exerciseType: category === 'stretching' || canonicalName.startsWith('Prancha') ? ExerciseType.TIME
           : category === 'cardio' ? ExerciseType.DISTANCE
             : equipment === 'body only' ? ExerciseType.BODYWEIGHT : ExerciseType.REPS,
       };
       const metadata = { storageKey, mimeType: 'image/jpeg', byteSize: bytes.length, source, license: 'Unlicense', attribution };
+      // Idempotent by normalized name: reuse existing ACTIVE global when present.
+      const existingByName = await prisma.exercise.findFirst({
+        where: {
+          ownerId: null,
+          status: 'ACTIVE',
+          nameNormalized: normalizeExerciseName(canonicalName),
+        },
+        select: { id: true },
+      });
+      const exerciseId = existingByName?.id ?? id;
       await prisma.$transaction(async (tx) => {
-        await tx.exercise.upsert({ where: { id }, update: {}, create: { id, ...details } });
+        await tx.exercise.upsert({
+          where: { id: exerciseId },
+          update: { name: details.name, category: details.category, exerciseType: details.exerciseType },
+          create: { id: exerciseId, ...details },
+        });
         await tx.mediaAsset.upsert({ where: { id: mediaId }, update: metadata, create: { id: mediaId, ...metadata } });
         for (const [group, role] of [[primary, MuscleRole.PRIMARY], [secondary, MuscleRole.SECONDARY]] as const) {
           for (const muscle of group) {
             const muscleId = muscles.get(muscle);
             if (!muscleId) throw new Error(`Unknown catalog muscle: ${muscle}`);
             await tx.exerciseMuscle.upsert({
-              where: { exerciseId_muscleId: { exerciseId: id, muscleId } },
-              update: {}, create: { exerciseId: id, muscleId, role },
+              where: { exerciseId_muscleId: { exerciseId, muscleId } },
+              update: {}, create: { exerciseId, muscleId, role },
             });
           }
         }
         const attached = await tx.exerciseMedia.findUnique({
-          where: { exerciseId_mediaAssetId: { exerciseId: id, mediaAssetId: mediaId } },
+          where: { exerciseId_mediaAssetId: { exerciseId, mediaAssetId: mediaId } },
         });
         if (!attached) {
           const last = await tx.exerciseMedia.findFirst({
-            where: { exerciseId: id }, orderBy: { position: 'desc' }, select: { position: true },
+            where: { exerciseId }, orderBy: { position: 'desc' }, select: { position: true },
           });
-          await tx.exerciseMedia.create({ data: { exerciseId: id, mediaAssetId: mediaId, position: (last?.position ?? 0) + 1 } });
+          await tx.exerciseMedia.create({
+            data: { exerciseId, mediaAssetId: mediaId, position: (last?.position ?? 0) + 1 },
+          });
         }
       });
     }));

@@ -11,6 +11,7 @@ import type { EnvConfig } from '../config/env.schema';
 import { PrismaService } from '../database/prisma.service';
 import { EMAIL_PROVIDER, type EmailProvider } from '../email/email.types';
 import type {
+  ChangePasswordDto,
   ForgotPasswordDto,
   LoginDto,
   LogoutDto,
@@ -480,6 +481,48 @@ export class AuthService {
     });
 
     return { reset: true };
+  }
+
+  async changePassword(userId: string, dto: ChangePasswordDto) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, status: true, passwordHash: true },
+    });
+
+    if (!user || user.status !== 'ACTIVE') {
+      throw new AppException(HttpStatus.UNAUTHORIZED, ErrorCode.UNAUTHORIZED, 'User not active.');
+    }
+
+    let matches = false;
+    try {
+      matches = await argon2.verify(user.passwordHash, dto.currentPassword);
+    } catch {
+      matches = false;
+    }
+
+    if (!matches) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.CURRENT_PASSWORD_INVALID,
+        'Current password is incorrect.',
+      );
+    }
+
+    const newPasswordHash = await argon2.hash(dto.newPassword, this.argon2Options);
+    const now = new Date();
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: userId },
+        data: { passwordHash: newPasswordHash },
+      });
+      await tx.refreshSession.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+    });
+
+    return { changed: true as const };
   }
 
   private async signAccessToken(userId: string, roles: UserRole[]): Promise<string> {

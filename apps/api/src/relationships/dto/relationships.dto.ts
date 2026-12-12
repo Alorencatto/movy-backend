@@ -181,6 +181,15 @@ class PendingInvitationDto {
   @ApiProperty({ format: 'date-time' })
   createdAt!: string;
 
+  @ApiProperty({ type: String, nullable: true, description: 'Guest name from invitation creation' })
+  name!: string | null;
+
+  @ApiProperty({ enum: StudentGoal, nullable: true })
+  goal!: StudentGoal | null;
+
+  @ApiProperty({ enum: ['PENDING'], description: 'Always PENDING in this listing' })
+  status!: 'PENDING';
+
   @ApiProperty({ type: String, format: 'email', nullable: true })
   inviteeEmail!: string | null;
 

@@ -122,6 +122,13 @@ export class PublicWorkoutResponseDto {
   })
   runType!: string | null;
 
+  @ApiProperty({
+    description:
+      'Server-computed estimated duration in minutes from prescribed content (BUG-03).',
+    example: 42,
+  })
+  estimatedDurationMinutes!: number;
+
   @ApiProperty({ type: [PublicExerciseResponseDto] })
   exercises!: PublicExerciseResponseDto[];
 

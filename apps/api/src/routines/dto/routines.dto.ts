@@ -348,6 +348,14 @@ export class ApplyRoutineTemplateDto {
   name?: string;
 }
 
+export class RenameRoutineTemplateDto {
+  @ApiProperty({ minLength: 2, maxLength: 150, example: 'Hipertrofia ABC' })
+  @IsString()
+  @MinLength(2)
+  @MaxLength(150)
+  name!: string;
+}
+
 const routineStatuses = ['DRAFT', 'ACTIVE', 'ARCHIVED'] as const;
 
 export class ListRoutinesQueryDto extends CursorPaginationQueryDto {
