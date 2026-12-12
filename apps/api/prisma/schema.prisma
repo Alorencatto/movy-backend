@@ -224,7 +224,6 @@ model User {
   status        UserStatus @default(ACTIVE)
   avatarMediaId String?    @map("avatar_media_id") @db.Uuid
   timezone      String     @default("America/Sao_Paulo") @db.VarChar(64)
-  cref          String?    @db.VarChar(32)
   createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
