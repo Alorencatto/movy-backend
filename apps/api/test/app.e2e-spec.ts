@@ -113,6 +113,62 @@ describe('Movy Backend MVP (e2e)', () => {
     expect(ready.body.database).toBe('ok');
   });
 
+  it('PATCH /me updates name/timezone/cref and password/change revokes sessions', async () => {
+    const user = await registerUser('Profile User', 'profile', ['PERSONAL']);
+
+    const me = await request(app.getHttpServer())
+      .get('/v1/me')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .expect(200);
+    expect(me.body.timezone).toBe('America/Sao_Paulo');
+    expect(me.body.cref).toBeNull();
+
+    const patched = await request(app.getHttpServer())
+      .patch('/v1/me')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({ name: 'Profile Updated', timezone: 'America/Manaus', cref: '123456-G/SP' })
+      .expect(200);
+    expect(patched.body.name).toBe('Profile Updated');
+    expect(patched.body.timezone).toBe('America/Manaus');
+    expect(patched.body.cref).toBe('123456-G/SP');
+
+    const cleared = await request(app.getHttpServer())
+      .patch('/v1/me')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({ cref: null })
+      .expect(200);
+    expect(cleared.body.cref).toBeNull();
+    expect(cleared.body.name).toBe('Profile Updated');
+
+    await request(app.getHttpServer())
+      .post('/v1/auth/password/change')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({ currentPassword: 'wrong-password', newPassword: 'N3wStr0ngP@ss!' })
+      .expect(400);
+
+    const changed = await request(app.getHttpServer())
+      .post('/v1/auth/password/change')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({ currentPassword: user.password, newPassword: 'N3wStr0ngP@ss!' })
+      .expect(200);
+    expect(changed.body.changed).toBe(true);
+
+    await request(app.getHttpServer())
+      .post('/v1/auth/refresh')
+      .send({ refreshToken: user.refreshToken })
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .post('/v1/auth/login')
+      .send({ email: user.email, password: user.password })
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .post('/v1/auth/login')
+      .send({ email: user.email, password: 'N3wStr0ngP@ss!' })
+      .expect(200);
+  });
+
   it('Auth login, refresh token rotation, reuse detection, and logout work securely', async () => {
     const user = await registerUser('Auth User', 'auth', ['TRAINEE']);
 

@@ -44,6 +44,13 @@ export class UpdateMeDto {
   @MaxLength(120)
   name?: string;
 
+  @ApiPropertyOptional({ example: 'America/Sao_Paulo', maxLength: 64 })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  timezone?: string;
+
   @ApiPropertyOptional({
     nullable: true,
     example: '123456-G/SP',

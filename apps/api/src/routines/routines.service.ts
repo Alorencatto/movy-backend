@@ -132,6 +132,7 @@ const ROUTINE_SUMMARY_SELECT = {
   id: true,
   authorId: true,
   traineeId: true,
+  studioId: true,
   name: true,
   status: true,
   kind: true,
@@ -243,17 +244,25 @@ export class RoutinesService {
   async listTemplates(authorId: string, query: ListRoutinesQueryDto) {
     const limit = query.limit ?? 20;
     const decoded = query.cursor ? decodeCursor<RoutineCursor>(query.cursor) : null;
+    const studioIds = await this.listMemberStudioIds(authorId);
 
     const rows = await this.prisma.routine.findMany({
       where: {
-        authorId,
         kind: 'TEMPLATE',
         status: query.status,
+        OR: [
+          { authorId, studioId: null },
+          ...(studioIds.length > 0 ? [{ studioId: { in: studioIds } }] : []),
+        ],
         ...(decoded
           ? {
-              OR: [
-                { createdAt: { lt: new Date(decoded.createdAt) } },
-                { createdAt: new Date(decoded.createdAt), id: { lt: decoded.id } },
+              AND: [
+                {
+                  OR: [
+                    { createdAt: { lt: new Date(decoded.createdAt) } },
+                    { createdAt: new Date(decoded.createdAt), id: { lt: decoded.id } },
+                  ],
+                },
               ],
             }
           : {}),
@@ -313,7 +322,10 @@ export class RoutinesService {
     }
 
     if (routine.kind === 'TEMPLATE') {
-      if (routine.authorId !== requesterId) {
+      const canReadTemplate =
+        routine.authorId === requesterId ||
+        (routine.studioId != null && (await this.isStudioMember(requesterId, routine.studioId)));
+      if (!canReadTemplate) {
         throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Routine not found.');
       }
       return this.serializeRoutine(routine);
@@ -347,10 +359,15 @@ export class RoutinesService {
     let kind: 'ASSIGNED' | 'TEMPLATE' = 'ASSIGNED';
     let status: 'DRAFT' | 'ACTIVE' = 'DRAFT';
 
+    let studioId: string | null = null;
     if (dto.asTemplate) {
       targetTraineeId = authorId;
       kind = 'TEMPLATE';
       status = 'DRAFT';
+      if (dto.studioId) {
+        await this.assertStudioMember(authorId, dto.studioId);
+        studioId = dto.studioId;
+      }
     } else if (dto.targetTraineeId) {
       await this.relationshipsService.assertActiveLink(authorId, dto.targetTraineeId);
       targetTraineeId = dto.targetTraineeId;
@@ -359,6 +376,14 @@ export class RoutinesService {
       targetTraineeId = authorId;
     } else if (source.traineeId !== authorId) {
       await this.relationshipsService.assertActiveLink(authorId, source.traineeId);
+    }
+
+    if (dto.studioId && !dto.asTemplate) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        'studioId requires asTemplate=true.',
+      );
     }
 
     const name =
@@ -370,6 +395,7 @@ export class RoutinesService {
         data: {
           authorId,
           traineeId: targetTraineeId,
+          studioId,
           name,
           status,
           kind,
@@ -701,11 +727,45 @@ export class RoutinesService {
       include: ROUTINE_DETAIL_INCLUDE,
     });
 
-    if (!routine || routine.authorId !== authorId) {
+    if (!routine) {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Routine not found.');
     }
 
-    return routine;
+    if (routine.authorId === authorId) {
+      return routine;
+    }
+
+    if (
+      routine.kind === 'TEMPLATE' &&
+      routine.studioId &&
+      (await this.isStudioMember(authorId, routine.studioId))
+    ) {
+      return routine;
+    }
+
+    throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Routine not found.');
+  }
+
+  private async listMemberStudioIds(userId: string): Promise<string[]> {
+    const rows = await this.prisma.studioMembership.findMany({
+      where: { userId, studio: { status: 'ACTIVE' } },
+      select: { studioId: true },
+    });
+    return rows.map((r) => r.studioId);
+  }
+
+  private async isStudioMember(userId: string, studioId: string): Promise<boolean> {
+    const membership = await this.prisma.studioMembership.findFirst({
+      where: { userId, studioId, studio: { status: 'ACTIVE' } },
+      select: { id: true },
+    });
+    return membership !== null;
+  }
+
+  private async assertStudioMember(userId: string, studioId: string): Promise<void> {
+    if (!(await this.isStudioMember(userId, studioId))) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Studio not found.');
+    }
   }
 
   private async canReadRoutine(
@@ -1576,6 +1636,7 @@ export class RoutinesService {
       id: routine.id,
       authorId: routine.authorId,
       traineeId: routine.traineeId,
+      studioId: routine.studioId,
       name: routine.name,
       status: routine.status,
       kind: routine.kind,
@@ -1630,6 +1691,7 @@ export class RoutinesService {
       id: routine.id,
       authorId: routine.authorId,
       traineeId: routine.traineeId,
+      studioId: routine.studioId,
       name: routine.name,
       status: routine.status,
       kind: routine.kind,

@@ -4,6 +4,27 @@ export const UserRole = {
 } as const;
 export type UserRole = (typeof UserRole)[keyof typeof UserRole];
 
+export const StudioStatus = {
+  ACTIVE: 'ACTIVE',
+  DISABLED: 'DISABLED',
+} as const;
+export type StudioStatus = (typeof StudioStatus)[keyof typeof StudioStatus];
+
+export const StudioMemberRole = {
+  OWNER: 'OWNER',
+  ADMIN: 'ADMIN',
+  COACH: 'COACH',
+} as const;
+export type StudioMemberRole = (typeof StudioMemberRole)[keyof typeof StudioMemberRole];
+
+export const StudioStudentStatus = {
+  ACTIVE: 'ACTIVE',
+  INACTIVE: 'INACTIVE',
+  ENDED: 'ENDED',
+} as const;
+export type StudioStudentStatus =
+  (typeof StudioStudentStatus)[keyof typeof StudioStudentStatus];
+
 export const ExerciseType = {
   REPS: 'REPS',
   TIME: 'TIME',

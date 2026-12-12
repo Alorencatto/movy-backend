@@ -96,7 +96,12 @@ export class ResetPasswordDto {
 }
 
 export class ChangePasswordDto {
-  @ApiProperty({ description: 'Current account password' })
+  @ApiProperty({
+    description: 'Current account password',
+    example: 'Str0ngP@ssw0rd!',
+    minLength: 1,
+    maxLength: 128,
+  })
   @IsString()
   @MinLength(1)
   @MaxLength(128)

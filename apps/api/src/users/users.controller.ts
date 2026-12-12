@@ -38,10 +38,10 @@ export class UsersController {
   }
 
   @Patch('me')
-  @ApiOperation({ summary: 'Update own display name and/or CREF' })
-  @ApiResponse({ status: 200, description: 'Profile updated' })
+  @ApiOperation({ summary: 'Update authenticated user profile (name, timezone, cref)' })
+  @ApiResponse({ status: 200, description: 'Updated user profile' })
   @ApiResponse({ status: 400, description: 'Validation error' })
-  async patchMe(@CurrentUser() user: AuthUser, @Body() dto: UpdateMeDto) {
+  async updateMe(@CurrentUser() user: AuthUser, @Body() dto: UpdateMeDto) {
     return this.usersService.updateMe(user.id, dto);
   }
 

@@ -65,7 +65,8 @@ export class RelationshipsService {
       },
       select: { id: true },
     });
-    return link !== null;
+    if (link !== null) return true;
+    return this.hasStudioCoachAccess(trainerId, studentId, 'active');
   }
 
   async assertActiveLink(trainerId: string, studentId: string): Promise<void> {
@@ -80,13 +81,49 @@ export class RelationshipsService {
       where: { trainerId, studentId, status: { not: 'ENDED' } },
       select: { id: true },
     });
-    return link !== null;
+    if (link !== null) return true;
+    return this.hasStudioCoachAccess(trainerId, studentId, 'open');
   }
 
   async assertOpenLink(trainerId: string, studentId: string): Promise<void> {
     if (!(await this.hasOpenLink(trainerId, studentId))) {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Student link not found.');
     }
+  }
+
+  /** Studio-aware alias used by new call sites; same rules as assertActiveLink. */
+  async assertCoachCanAccessStudent(actorId: string, studentId: string): Promise<void> {
+    await this.assertActiveLink(actorId, studentId);
+  }
+
+  /**
+   * OWNER/ADMIN of a studio see all ACTIVE (or non-ENDED) studio students.
+   * COACH only sees students where primaryCoachId === actorId.
+   */
+  private async hasStudioCoachAccess(
+    actorId: string,
+    studentId: string,
+    mode: 'active' | 'open',
+  ): Promise<boolean> {
+    const studioStudents = await this.prisma.studioStudent.findMany({
+      where: {
+        studentId,
+        status: mode === 'active' ? 'ACTIVE' : { not: 'ENDED' },
+      },
+      select: { studioId: true, primaryCoachId: true },
+    });
+    if (studioStudents.length === 0) return false;
+
+    for (const row of studioStudents) {
+      const membership = await this.prisma.studioMembership.findUnique({
+        where: { studioId_userId: { studioId: row.studioId, userId: actorId } },
+        select: { role: true },
+      });
+      if (!membership) continue;
+      if (membership.role === 'OWNER' || membership.role === 'ADMIN') return true;
+      if (membership.role === 'COACH' && row.primaryCoachId === actorId) return true;
+    }
+    return false;
   }
 
   async listStudentsAndInvitations(trainerId: string, query: ListStudentsQueryDto) {
@@ -349,6 +386,7 @@ export class RelationshipsService {
       select: {
         id: true,
         trainerId: true,
+        studioId: true,
         expiresAt: true,
         revokedAt: true,
         acceptedBy: true,
@@ -466,7 +504,7 @@ export class RelationshipsService {
         update: {},
       });
 
-      return tx.trainerStudentLink.create({
+      const link = await tx.trainerStudentLink.create({
         data: {
           trainerId: invitation.trainerId,
           studentId: userId,
@@ -494,6 +532,32 @@ export class RelationshipsService {
           },
         },
       });
+
+      if (invitation.studioId) {
+        await tx.studioStudent.upsert({
+          where: {
+            studioId_studentId: {
+              studioId: invitation.studioId,
+              studentId: userId,
+            },
+          },
+          create: {
+            studioId: invitation.studioId,
+            studentId: userId,
+            primaryCoachId: invitation.trainerId,
+            status: 'ACTIVE',
+            acceptedAt: now,
+          },
+          update: {
+            primaryCoachId: invitation.trainerId,
+            status: 'ACTIVE',
+            endedAt: null,
+            acceptedAt: now,
+          },
+        });
+      }
+
+      return link;
     }).catch((error: unknown) => {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new AppException(
@@ -591,7 +655,7 @@ export class RelationshipsService {
   }
 
   async getStudentSummary(trainerId: string, studentId: string) {
-    const link = await this.prisma.trainerStudentLink.findFirst({
+    let link = await this.prisma.trainerStudentLink.findFirst({
       where: {
         trainerId,
         studentId,
@@ -610,6 +674,51 @@ export class RelationshipsService {
         },
       },
     });
+
+    // OWNER/ADMIN (or primary COACH) may read via StudioStudent without a direct legacy link.
+    if (!link && (await this.hasStudioCoachAccess(trainerId, studentId, 'open'))) {
+      const studioStudent = await this.prisma.studioStudent.findFirst({
+        where: {
+          studentId,
+          status: { not: 'ENDED' },
+          OR: [
+            { primaryCoachId: trainerId },
+            {
+              studio: {
+                memberships: {
+                  some: {
+                    userId: trainerId,
+                    role: { in: ['OWNER', 'ADMIN'] },
+                  },
+                },
+              },
+            },
+          ],
+        },
+        select: { primaryCoachId: true },
+      });
+      if (studioStudent) {
+        link = await this.prisma.trainerStudentLink.findFirst({
+          where: {
+            studentId,
+            trainerId: studioStudent.primaryCoachId,
+            status: { not: 'ENDED' },
+          },
+          select: {
+            id: true,
+            acceptedAt: true,
+            ...studentProfileSelect,
+            student: {
+              select: {
+                id: true,
+                name: true,
+                avatarMedia: { select: avatarMediaSelect },
+              },
+            },
+          },
+        });
+      }
+    }
 
     if (!link) {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Student not found.');

@@ -22,15 +22,35 @@ Com `AUTH_DISABLED=true`, papéis não bloqueiam; use `X-Dev-User-Id` para ident
 | POST | `/auth/login` | public | Access + refresh |
 | POST | `/auth/refresh` | public | Rotaciona refresh |
 | POST | `/auth/logout` | any* | Revoga refresh (precisa access se auth ligada) |
+| POST | `/auth/password/forgot` | public | Solicita reset (202) |
+| POST | `/auth/password/reset` | public | Redefine senha com token |
+| POST | `/auth/password/change` | any | Troca senha autenticada + revoga sessões |
 
 ## Users
 
 | Método | Path | Papel | Descrição |
 |---|---|---|---|
-| GET | `/me` | any | Perfil atual + `avatar` assinado (ou null) |
+| GET | `/me` | any | Perfil atual + `timezone`/`cref`/`avatar` |
+| PATCH | `/me` | any | Atualiza `name`/`timezone`/`cref` |
 | PUT | `/me/avatar` | any | Seta foto (multipart `file` XOR JSON `{ mediaId }`) |
 | DELETE | `/me/avatar` | any | Remove foto de perfil |
 | DELETE | `/me` | any | Soft-delete / anonimização |
+
+## Studios
+
+| Método | Path | Papel | Descrição |
+|---|---|---|---|
+| POST | `/studios` | P | Cria studio (OWNER) |
+| GET | `/studios/me` | any | Studios do usuário |
+| PATCH | `/studios/:id` | P | Nome/status (OWNER/ADMIN) |
+| GET | `/studios/:id/members` | P | Lista membros |
+| POST | `/studios/:id/members` | P | Adiciona coach/admin |
+| PATCH | `/studios/:id/members/:userId` | P | Papel ou remove |
+| POST | `/studios/:id/students/invitations` | P | Convite aluno do studio |
+| GET | `/studios/:id/students` | P | Alunos (COACH só os dele) |
+| PATCH | `/studios/:id/students/:studentId` | P | Coach/status (OWNER/ADMIN) |
+| POST | `/studios/:id/migrate-my-students` | P | Migra links do OWNER |
+| GET | `/studios/:id/dashboard` | P | Adesão / treinou hoje / por coach |
 
 ## Relationships
 

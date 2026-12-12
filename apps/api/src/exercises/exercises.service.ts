@@ -19,6 +19,7 @@ interface ExerciseCursor {
 const EXERCISE_SELECT = {
   id: true,
   ownerId: true,
+  studioId: true,
   name: true,
   instructions: true,
   category: true,
@@ -78,13 +79,33 @@ export class ExercisesService {
   async listExercises(userId: string, query: ListExercisesQueryDto) {
     const limit = query.limit ?? 20;
     const decoded = query.cursor ? decodeCursor<ExerciseCursor>(query.cursor) : null;
+    const studioIds = await this.listMemberStudioIds(userId);
+
+    if (query.scope === 'studio' && !query.studioId) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        'studioId is required when scope=studio.',
+      );
+    }
+    if (query.studioId && !studioIds.includes(query.studioId)) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Studio not found.');
+    }
 
     const ownerFilter: Prisma.ExerciseWhereInput =
       query.scope === 'global'
-        ? { ownerId: null }
+        ? { ownerId: null, studioId: null }
         : query.scope === 'mine'
-          ? { ownerId: userId }
-          : { OR: [{ ownerId: null }, { ownerId: userId }] };
+          ? { ownerId: userId, studioId: null }
+          : query.scope === 'studio'
+            ? { studioId: query.studioId }
+            : {
+                OR: [
+                  { ownerId: null, studioId: null },
+                  { ownerId: userId, studioId: null },
+                  ...(studioIds.length > 0 ? [{ studioId: { in: studioIds } }] : []),
+                ],
+              };
 
     const where: Prisma.ExerciseWhereInput = {
       AND: [
@@ -142,10 +163,14 @@ export class ExercisesService {
   async createExercise(userId: string, dto: CreateExerciseDto) {
     await this.validateMuscles(dto.muscles);
     await this.validateVisibleMedia(userId, dto.mediaIds);
+    if (dto.studioId) {
+      await this.assertStudioMember(userId, dto.studioId);
+    }
 
     const created = await this.prisma.exercise.create({
       data: {
         ownerId: userId,
+        studioId: dto.studioId ?? null,
         name: dto.name.trim(),
         instructions: dto.instructions?.trim() || null,
         category: dto.category.trim().toLowerCase(),
@@ -258,11 +283,16 @@ export class ExercisesService {
     const uniqueIds = Array.from(new Set(exerciseIds));
     if (uniqueIds.length === 0) return;
 
+    const studioIds = await this.listMemberStudioIds(userId);
     const visible = await this.prisma.exercise.findMany({
       where: {
         id: { in: uniqueIds },
         status: 'ACTIVE',
-        OR: [{ ownerId: null }, { ownerId: userId }],
+        OR: [
+          { ownerId: null, studioId: null },
+          { ownerId: userId },
+          ...(studioIds.length > 0 ? [{ studioId: { in: studioIds } }] : []),
+        ],
       },
       select: { id: true },
     });
@@ -273,6 +303,24 @@ export class ExercisesService {
         ErrorCode.VALIDATION_ERROR,
         'One or more referenced exercises are unavailable.',
       );
+    }
+  }
+
+  private async listMemberStudioIds(userId: string): Promise<string[]> {
+    const rows = await this.prisma.studioMembership.findMany({
+      where: { userId, studio: { status: 'ACTIVE' } },
+      select: { studioId: true },
+    });
+    return rows.map((r) => r.studioId);
+  }
+
+  private async assertStudioMember(userId: string, studioId: string): Promise<void> {
+    const membership = await this.prisma.studioMembership.findFirst({
+      where: { userId, studioId, studio: { status: 'ACTIVE' } },
+      select: { id: true },
+    });
+    if (!membership) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Studio not found.');
     }
   }
 
@@ -326,7 +374,8 @@ export class ExercisesService {
     return {
       id: row.id,
       ownerId: row.ownerId,
-      isGlobal: row.ownerId === null,
+      studioId: row.studioId,
+      isGlobal: row.ownerId === null && row.studioId === null,
       name: row.name,
       instructions: row.instructions,
       category: row.category,

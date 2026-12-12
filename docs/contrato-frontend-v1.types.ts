@@ -142,10 +142,61 @@ export interface AuthUserSummary {
   status: UserStatus;
   roles: UserRole[];
   createdAt: ISODateString;
+  /** Present on GET/PATCH /me. */
+  timezone?: string;
   /** Present on GET/PATCH /me; null when unset. */
   cref?: string | null;
   /** Present on GET /me; null when unset. Auth login/register may omit until refreshed via GET /me. */
   avatar?: ProfileAvatarView | null;
+}
+
+export interface UpdateMeRequest {
+  /** 2–120 caracteres. */
+  name?: string;
+  /** IANA timezone, ex. America/Sao_Paulo. */
+  timezone?: string;
+  /** Envie null para limpar. */
+  cref?: string | null;
+}
+
+export interface ChangePasswordRequest {
+  currentPassword: string;
+  /** 8–128 caracteres. */
+  newPassword: string;
+}
+
+export interface ChangePasswordResponse {
+  changed: true;
+}
+
+export type StudioMemberRole = 'OWNER' | 'ADMIN' | 'COACH';
+export type StudioStatus = 'ACTIVE' | 'DISABLED';
+export type StudioStudentStatus = 'ACTIVE' | 'INACTIVE' | 'ENDED';
+
+export interface StudioSummary {
+  id: UUID;
+  name: string;
+  status: StudioStatus;
+  role: StudioMemberRole;
+  createdAt: ISODateString;
+  updatedAt: ISODateString;
+}
+
+export interface StudioDashboardResponse {
+  studioId: UUID;
+  totals: {
+    active: number;
+    inactive: number;
+    trainedToday: number;
+    stalled: number;
+  };
+  byCoach: Array<{
+    coachId: UUID;
+    coachName: string;
+    active: number;
+    inactive: number;
+    trainedToday: number;
+  }>;
 }
 
 export interface AuthSessionResponse {

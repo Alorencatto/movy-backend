@@ -14,6 +14,7 @@ export interface UserProfileView {
   status: string;
   roles: UserRole[];
   createdAt: string;
+  timezone: string;
   cref: string | null;
   avatar: AvatarView | null;
 }
@@ -33,6 +34,7 @@ export class UsersService {
         name: true,
         email: true,
         status: true,
+        timezone: true,
         cref: true,
         createdAt: true,
         roles: {
@@ -52,18 +54,27 @@ export class UsersService {
   }
 
   async updateMe(userId: string, dto: UpdateMeDto): Promise<UserProfileView> {
-    if (dto.name === undefined && dto.cref === undefined) {
+    if (dto.name === undefined && dto.timezone === undefined && dto.cref === undefined) {
       throw new AppException(
         HttpStatus.BAD_REQUEST,
         ErrorCode.VALIDATION_ERROR,
-        'Provide name and/or cref to update.',
+        'Provide at least one field to update (name, timezone, and/or cref).',
       );
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, status: true },
+    });
+    if (!user || user.status !== 'ACTIVE') {
+      throw new AppException(HttpStatus.UNAUTHORIZED, ErrorCode.UNAUTHORIZED, 'User not active.');
     }
 
     const updated = await this.prisma.user.update({
       where: { id: userId },
       data: {
-        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+        ...(dto.timezone !== undefined ? { timezone: dto.timezone.trim() } : {}),
         ...(dto.cref !== undefined ? { cref: dto.cref } : {}),
       },
       select: {
@@ -71,6 +82,7 @@ export class UsersService {
         name: true,
         email: true,
         status: true,
+        timezone: true,
         cref: true,
         createdAt: true,
         roles: { select: { role: true } },
@@ -90,6 +102,7 @@ export class UsersService {
     name: string;
     email: string;
     status: string;
+    timezone: string;
     cref: string | null;
     createdAt: Date;
     roles: Array<{ role: string }>;
@@ -107,6 +120,7 @@ export class UsersService {
       status: user.status,
       roles: user.roles.map((r) => r.role as UserRole),
       createdAt: user.createdAt.toISOString(),
+      timezone: user.timezone,
       cref: user.cref,
       avatar: this.mediaService.buildAvatarView(avatarMedia),
     };

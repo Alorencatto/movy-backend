@@ -294,8 +294,8 @@ interface AuthUserSummary {
   status: UserStatus;       // hoje sempre 'ACTIVE'
   roles: UserRole[];        // não confie na ordem
   createdAt: string;        // ISO
-  /** CREF do personal; null quando ausente. Presente em GET/PATCH /me. */
-  cref?: string | null;
+  timezone?: string;        // presente em GET/PATCH /me
+  cref?: string | null;     // CREF do personal; presente em GET/PATCH /me
 }
 
 interface AuthSessionResponse {
@@ -769,8 +769,21 @@ interface PublicRoutine {
 | POST | `/auth/logout` | Bearer | qualquer | Revoga refresh token(s) |
 | POST | `/auth/password/forgot` | público | — | Solicita link de redefinição de senha (`202`) |
 | POST | `/auth/password/reset` | público | — | Redefine senha com token de uso único |
+| POST | `/auth/password/change` | Bearer | qualquer | Troca senha autenticada e revoga sessões |
 | GET | `/me` | Bearer | qualquer | Perfil do usuário |
+| PATCH | `/me` | Bearer | qualquer | Atualiza nome, timezone e CREF |
 | DELETE | `/me` | Bearer | qualquer | Soft-delete da conta |
+| POST | `/studios` | Bearer | PERSONAL | Cria studio (vira OWNER) |
+| GET | `/studios/me` | Bearer | qualquer | Lista studios do usuário |
+| PATCH | `/studios/{id}` | Bearer | PERSONAL | Atualiza nome/status (OWNER/ADMIN) |
+| GET | `/studios/{id}/members` | Bearer | PERSONAL | Lista membros |
+| POST | `/studios/{id}/members` | Bearer | PERSONAL | Adiciona coach/admin |
+| PATCH | `/studios/{id}/members/{userId}` | Bearer | PERSONAL | Altera papel ou remove |
+| POST | `/studios/{id}/students/invitations` | Bearer | PERSONAL | Convite de aluno do studio |
+| GET | `/studios/{id}/students` | Bearer | PERSONAL | Lista alunos (COACH só os dele) |
+| PATCH | `/studios/{id}/students/{studentId}` | Bearer | PERSONAL | Troca coach/status (OWNER/ADMIN) |
+| POST | `/studios/{id}/migrate-my-students` | Bearer | PERSONAL | Migra links ACTIVE do OWNER |
+| GET | `/studios/{id}/dashboard` | Bearer | PERSONAL | Adesão / treinou hoje / por coach |
 | GET | `/me/trainers` | Bearer | qualquer | Personais vinculados ao aluno |
 | GET | `/students` | Bearer | PERSONAL | Alunos ativos + convites pendentes |
 | POST | `/invitations` | Bearer | PERSONAL | Cria convite |
@@ -961,40 +974,40 @@ Troca a senha usando o token de uso único e revoga todas as sessões (`RefreshS
 
 Erros: `400 RESET_TOKEN_INVALID` (token vencido, já utilizado ou inválido), `400 VALIDATION_ERROR` (senha fora de 8–128 caracteres), `429 RATE_LIMIT_EXCEEDED`.
 
+#### `POST /auth/password/change` — Bearer
+
+Troca a senha autenticada e revoga todas as sessões (`RefreshSession`) ativas do usuário.
+
+```json
+{ "currentPassword": "Str0ngP@ssw0rd!", "newPassword": "N3wStr0ngP@ss!" }
+```
+
+**Resposta 200:** `{ "changed": true }`.
+
+Erros: `400 CURRENT_PASSWORD_INVALID` (senha atual incorreta), `400 VALIDATION_ERROR`, `429 RATE_LIMIT_EXCEEDED`.
+
 ---
 
 ### 4.4 Usuário
 
 #### `GET /me` — Bearer
 
-**Resposta 200:** `UserProfile` (inclui `avatar: ProfileAvatarView | null` e `cref: string | null`).
+**Resposta 200:** `UserProfile` (inclui `timezone`, `cref`, `avatar: ProfileAvatarView | null`).
 
 #### `PATCH /me` — Bearer
 
-Atualiza o próprio perfil. Campos omitidos são preservados.
+Atualiza o próprio perfil. Campos omitidos são preservados. Envie `cref: null` para limpar.
 
 ```json
-{ "name": "Ana Personal", "cref": "123456-G/SP" }
+{ "name": "Ana Personal", "timezone": "America/Sao_Paulo", "cref": "123456-G/SP" }
 ```
 
 - `name`: 2–120 caracteres.
+- `timezone`: IANA (ex. `America/Sao_Paulo`).
 - `cref`: formato `####-G/UF` ou `####-P/UF` (4–6 dígitos); `null` limpa.
-- Só a própria conta (não há rota para editar outro usuário).
+- Não altera e-mail de login.
 
 **Resposta 200:** `UserProfile`.
-
-#### `POST /auth/password/change` — Bearer
-
-Troca de senha autenticada. Revoga todas as refresh sessions (é preciso logar de novo).
-
-```json
-{ "currentPassword": "Str0ngP@ssw0rd!", "newPassword": "N3wStr0ngP@ss!" }
-```
-
-- `newPassword`: mesmas regras do cadastro (8–128).
-- Senha atual incorreta → `400` com `ErrorCode.CURRENT_PASSWORD_INVALID` (nada é alterado).
-
-**Resposta 200:** `{ "changed": true }`.
 
 #### `PUT /me/avatar` — Bearer
 
@@ -1012,6 +1025,20 @@ Ao substituir, a mídia anterior com `source=profile_avatar` é soft-deletada.
 #### `DELETE /me/avatar` — Bearer
 
 Remove a foto de perfil. **Resposta 200:** `UserProfile` com `avatar: null`.
+
+### 4.4.1 Studios
+
+Studio é opcional. Personal solo permanece válido. Papéis: `OWNER` | `ADMIN` | `COACH` (em `StudioMembership`). COACH só acessa alunos com `primaryCoachId` igual a ele; OWNER/ADMIN veem todos.
+
+- `POST /studios` `{ "name": "Studio Centro" }` → studio + membership OWNER.
+- `POST /studios/{id}/members` `{ "userId"|"email", "role": "COACH"|"ADMIN" }`.
+- `POST /studios/{id}/students/invitations` `{ "primaryCoachId?", "name?", "email?", "expiresInHours?" }` — ao aceitar (`POST /invitations/accept`), cria `TrainerStudentLink` + `StudioStudent`.
+- `POST /studios/{id}/migrate-my-students` (OWNER) — idempotente.
+- `GET /studios/{id}/dashboard` — `{ totals: { active, inactive, trainedToday, stalled }, byCoach: [...] }`.
+- Exercícios: `POST /exercises` aceita `studioId`; listagem `scope=studio&studioId=`.
+- Modelos: `POST /routines/{id}/copy` com `{ asTemplate: true, studioId }`.
+
+Detalhes de ownership: [`docs/decisions/0004-studio-mode.md`](./decisions/0004-studio-mode.md).
 
 #### `DELETE /me` — Bearer
 

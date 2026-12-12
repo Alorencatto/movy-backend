@@ -327,6 +327,14 @@ export class CopyRoutineDto {
   @IsBoolean()
   asTemplate?: boolean;
 
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'When asTemplate=true, attach the template to a studio library',
+  })
+  @IsOptional()
+  @IsUUID()
+  studioId?: string;
+
   @ApiPropertyOptional({ minLength: 2, maxLength: 150 })
   @IsOptional()
   @IsString()

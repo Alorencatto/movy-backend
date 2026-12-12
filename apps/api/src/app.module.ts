@@ -25,6 +25,7 @@ import { RelationshipsModule } from './relationships/relationships.module';
 import { RoutinesModule } from './routines/routines.module';
 import { RunsModule } from './runs/runs.module';
 import { SharingModule } from './sharing/sharing.module';
+import { StudiosModule } from './studios/studios.module';
 import { UsersModule } from './users/users.module';
 import { WorkoutCompletionsModule } from './workout-completions/workout-completions.module';
 import { WorkoutSessionsModule } from './workout-sessions/workout-sessions.module';
@@ -59,6 +60,7 @@ import { WorkoutSessionsModule } from './workout-sessions/workout-sessions.modul
     AuthModule,
     UsersModule,
     RelationshipsModule,
+    StudiosModule,
     CalendarModule,
     WorkoutCompletionsModule,
     ExercisesModule,

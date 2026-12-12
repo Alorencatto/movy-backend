@@ -20,6 +20,23 @@ enum UserRole {
   TRAINEE
 }
 
+enum StudioStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum StudioMemberRole {
+  OWNER
+  ADMIN
+  COACH
+}
+
+enum StudioStudentStatus {
+  ACTIVE
+  INACTIVE
+  ENDED
+}
+
 enum LinkStatus {
   ACTIVE
   ENDED
@@ -207,6 +224,7 @@ model User {
   status        UserStatus @default(ACTIVE)
   avatarMediaId String?    @map("avatar_media_id") @db.Uuid
   timezone      String     @default("America/Sao_Paulo") @db.VarChar(64)
+  cref          String?    @db.VarChar(32)
   createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -240,11 +258,69 @@ model User {
   inPersonClassesAsStudent InPersonClass[] @relation("InPersonClassStudent")
   workoutCompletionsAsTrainee WorkoutCompletion[] @relation("WorkoutCompletionTrainee")
   workoutCompletionsMarked    WorkoutCompletion[] @relation("WorkoutCompletionMarkedBy")
+  studioMemberships           StudioMembership[]
+  studioStudentsAsStudent     StudioStudent[]     @relation("StudioStudentUser")
+  studioStudentsAsCoach       StudioStudent[]     @relation("StudioStudentPrimaryCoach")
 
   @@index([avatarMediaId], map: "idx_users_avatar_media")
   notificationPreference NotificationPreference?
 
   @@map("users")
+}
+
+model Studio {
+  id        String       @id @default(uuid()) @db.Uuid
+  name      String       @db.VarChar(150)
+  status    StudioStatus @default(ACTIVE)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  memberships StudioMembership[]
+  students    StudioStudent[]
+  exercises   Exercise[]
+  routines    Routine[]
+  invitations Invitation[]
+
+  @@index([status], map: "idx_studios_status")
+  @@map("studios")
+}
+
+model StudioMembership {
+  id        String           @id @default(uuid()) @db.Uuid
+  studioId  String           @map("studio_id") @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  role      StudioMemberRole
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  studio Studio @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([studioId, userId], map: "uq_studio_memberships_studio_user")
+  @@index([userId], map: "idx_studio_memberships_user")
+  @@map("studio_memberships")
+}
+
+model StudioStudent {
+  id             String              @id @default(uuid()) @db.Uuid
+  studioId       String              @map("studio_id") @db.Uuid
+  studentId      String              @map("student_id") @db.Uuid
+  primaryCoachId String              @map("primary_coach_id") @db.Uuid
+  status         StudioStudentStatus @default(ACTIVE)
+  acceptedAt     DateTime            @default(now()) @map("accepted_at") @db.Timestamptz(6)
+  endedAt        DateTime?           @map("ended_at") @db.Timestamptz(6)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  studio       Studio @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  student      User   @relation("StudioStudentUser", fields: [studentId], references: [id], onDelete: Cascade)
+  primaryCoach User   @relation("StudioStudentPrimaryCoach", fields: [primaryCoachId], references: [id], onDelete: Restrict)
+
+  @@unique([studioId, studentId], map: "uq_studio_students_studio_student")
+  @@index([studioId, status], map: "idx_studio_students_studio_status")
+  @@index([primaryCoachId, status], map: "idx_studio_students_coach_status")
+  @@index([studentId, status], map: "idx_studio_students_student_status")
+  @@map("studio_students")
 }
 
 model AnamnesisVersion {
@@ -333,6 +409,7 @@ model Invitation {
   goalNotes   String? @map("goal_notes") @db.VarChar(1000)
   id                  String               @id @default(uuid()) @db.Uuid
   trainerId           String               @map("trainer_id") @db.Uuid
+  studioId            String?              @map("studio_id") @db.Uuid
   tokenHash           String               @unique @map("token_hash") @db.VarChar(64)
   expiresAt           DateTime             @map("expires_at") @db.Timestamptz(6)
   revokedAt           DateTime?            @map("revoked_at") @db.Timestamptz(6)
@@ -343,10 +420,12 @@ model Invitation {
   emailDeliveryStatus EmailDeliveryStatus  @default(SKIPPED) @map("email_delivery_status")
   createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  trainer      User  @relation("TrainerInvitations", fields: [trainerId], references: [id], onDelete: Cascade)
-  acceptedUser User? @relation("AcceptedInvitations", fields: [acceptedBy], references: [id], onDelete: SetNull)
+  trainer      User    @relation("TrainerInvitations", fields: [trainerId], references: [id], onDelete: Cascade)
+  studio       Studio? @relation(fields: [studioId], references: [id], onDelete: Cascade)
+  acceptedUser User?   @relation("AcceptedInvitations", fields: [acceptedBy], references: [id], onDelete: SetNull)
 
   @@index([trainerId], map: "idx_invitations_trainer")
+  @@index([studioId], map: "idx_invitations_studio")
   @@map("invitations")
 }
 
@@ -356,6 +435,7 @@ model Exercise {
   nameNormalized String         @default("") @map("name_normalized") @db.VarChar(150)
   id             String         @id @default(uuid()) @db.Uuid
   ownerId        String?        @map("owner_id") @db.Uuid
+  studioId       String?        @map("studio_id") @db.Uuid
   name           String         @db.VarChar(150)
   instructions   String?        @db.Text
   category       String         @db.VarChar(80)
@@ -366,12 +446,14 @@ model Exercise {
   updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   owner            User?             @relation("ExerciseOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  studio           Studio?           @relation(fields: [studioId], references: [id], onDelete: Cascade)
   muscles          ExerciseMuscle[]
   media            ExerciseMedia[]
   workoutExercises WorkoutExercise[]
   sessionExercises SessionExercise[]
 
   @@index([ownerId, status], map: "idx_exercises_owner_status")
+  @@index([studioId, status], map: "idx_exercises_studio_status")
   @@index([category, status], map: "idx_exercises_category_status")
   @@index([nameNormalized], map: "idx_exercises_name_normalized")
   @@map("exercises")
@@ -446,6 +528,7 @@ model Routine {
   id        String        @id @default(uuid()) @db.Uuid
   authorId  String        @map("author_id") @db.Uuid
   traineeId String        @map("trainee_id") @db.Uuid
+  studioId  String?       @map("studio_id") @db.Uuid
   name      String        @db.VarChar(150)
   status    RoutineStatus @default(DRAFT)
   kind      RoutineKind   @default(ASSIGNED)
@@ -455,6 +538,7 @@ model Routine {
 
   author     User             @relation("RoutineAuthor", fields: [authorId], references: [id], onDelete: Cascade)
   trainee    User             @relation("RoutineTrainee", fields: [traineeId], references: [id], onDelete: Cascade)
+  studio     Studio?          @relation(fields: [studioId], references: [id], onDelete: SetNull)
   workouts   Workout[]
   shareLinks ShareLink[]
   sessions   WorkoutSession[]
@@ -462,6 +546,7 @@ model Routine {
   @@index([traineeId, status], map: "idx_routines_trainee_status")
   @@index([authorId, traineeId], map: "idx_routines_author_trainee")
   @@index([authorId, kind], map: "idx_routines_author_kind")
+  @@index([studioId, kind], map: "idx_routines_studio_kind")
   @@map("routines")
 }
 

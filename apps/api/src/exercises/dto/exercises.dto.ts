@@ -5,6 +5,7 @@ import {
   ArrayUnique,
   IsArray,
   IsEnum,
+  IsIn,
   IsOptional,
   IsString,
   IsUrl,
@@ -71,6 +72,14 @@ export class CreateExerciseDto {
   @ArrayUnique()
   @IsUUID('4', { each: true })
   mediaIds?: string[];
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'When set, exercise belongs to the studio library (requires membership)',
+  })
+  @IsOptional()
+  @IsUUID()
+  studioId?: string;
 }
 
 export class UpdateExerciseDto {
@@ -149,8 +158,16 @@ export class ListExercisesQueryDto extends CursorPaginationQueryDto {
   @MaxLength(80)
   muscle?: string;
 
-  @ApiPropertyOptional({ enum: ['all', 'global', 'mine'], default: 'all' })
+  @ApiPropertyOptional({ enum: ['all', 'global', 'mine', 'studio'], default: 'all' })
   @IsOptional()
-  @IsEnum(['all', 'global', 'mine'])
-  scope?: 'all' | 'global' | 'mine' = 'all';
+  @IsIn(['all', 'global', 'mine', 'studio'])
+  scope?: 'all' | 'global' | 'mine' | 'studio' = 'all';
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Filter studio library; required when scope=studio',
+  })
+  @IsOptional()
+  @IsUUID()
+  studioId?: string;
 }
