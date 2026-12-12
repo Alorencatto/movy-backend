@@ -3,7 +3,7 @@ import { NotificationType } from '../notifications/push.types';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ErrorCode } from '@open-gym/domain';
-import { EmailDeliveryStatus, Prisma, UserRole } from '@prisma/client';
+import { EmailDeliveryStatus, Prisma, StudentGoal, UserRole } from '@prisma/client';
 import { generateOpaqueToken, normalizeEmail, sha256Hex } from '../common/crypto/crypto.util';
 import { AppException } from '../common/errors/app.exception';
 import { buildPaginatedResponse, decodeCursor } from '../common/pagination/cursor';
@@ -159,6 +159,8 @@ export class RelationshipsService {
         id: true,
         expiresAt: true,
         createdAt: true,
+        studentName: true,
+        goal: true,
         inviteeEmail: true,
         lastEmailSentAt: true,
         emailDeliveryStatus: true,
@@ -770,6 +772,8 @@ export class RelationshipsService {
     id: string;
     expiresAt: Date;
     createdAt: Date;
+    studentName: string | null;
+    goal: StudentGoal | null;
     inviteeEmail: string | null;
     lastEmailSentAt: Date | null;
     emailDeliveryStatus: EmailDeliveryStatus;
@@ -778,6 +782,9 @@ export class RelationshipsService {
       id: inv.id,
       expiresAt: inv.expiresAt.toISOString(),
       createdAt: inv.createdAt.toISOString(),
+      name: inv.studentName,
+      goal: inv.goal,
+      status: 'PENDING' as const,
       inviteeEmail: inv.inviteeEmail,
       emailDeliveryStatus: inv.emailDeliveryStatus,
       lastEmailSentAt: inv.lastEmailSentAt ? inv.lastEmailSentAt.toISOString() : null,

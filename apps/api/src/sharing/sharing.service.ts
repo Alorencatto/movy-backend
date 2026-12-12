@@ -1,4 +1,5 @@
 import { MediaService } from '../media/media.service';
+import { estimateWorkoutDurationMinutes } from '../routines/estimated-duration.util';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErrorCode } from '@open-gym/domain';
 import { generateOpaqueToken, sha256Hex } from '../common/crypto/crypto.util';
@@ -161,14 +162,8 @@ export class SharingService {
     return {
       routineName: routine.name,
       revision: routine.revision,
-      workouts: routine.workouts.map((w) => ({
-        name: w.name,
-        position: w.position,
-        modality: w.modality,
-        runType: w.runType,
-        scheduledDate: w.scheduledDate?.toISOString().slice(0, 10) ?? null,
-        scheduledWeekday: w.scheduledWeekday,
-        exercises: w.exercises.map((we) => ({
+      workouts: routine.workouts.map((w) => {
+        const exercises = w.exercises.map((we) => ({
           name: we.exercise.name,
           category: we.exercise.category,
           exerciseType: we.exercise.exerciseType,
@@ -192,8 +187,8 @@ export class SharingService {
             targetLoadKg: ps.targetLoadKg !== null ? Number(ps.targetLoadKg) : null,
             restSeconds: ps.restSeconds,
           })),
-        })),
-        segments: w.segments.map((segment) => ({
+        }));
+        const segments = w.segments.map((segment) => ({
           position: segment.position,
           role: segment.role,
           repeatCount: segment.repeatCount,
@@ -213,8 +208,23 @@ export class SharingService {
             notes: child.notes,
             children: [],
           })),
-        })),
-      })),
+        }));
+        return {
+          name: w.name,
+          position: w.position,
+          modality: w.modality,
+          runType: w.runType,
+          scheduledDate: w.scheduledDate?.toISOString().slice(0, 10) ?? null,
+          scheduledWeekday: w.scheduledWeekday,
+          estimatedDurationMinutes: estimateWorkoutDurationMinutes({
+            modality: w.modality,
+            exercises,
+            segments,
+          }),
+          exercises,
+          segments,
+        };
+      }),
     };
   }
 }

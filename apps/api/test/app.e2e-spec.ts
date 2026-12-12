@@ -312,13 +312,26 @@ describe('Movy Backend MVP (e2e)', () => {
     const invRevoke = await request(app.getHttpServer())
       .post('/v1/invitations')
       .set('Authorization', `Bearer ${trainer.accessToken}`)
-      .send({})
+      .send({ name: 'Convidado Revogado', goal: 'HEALTH' })
       .expect(201);
 
     await request(app.getHttpServer())
       .delete(`/v1/invitations/${invRevoke.body.id}`)
       .set('Authorization', `Bearer ${trainer.accessToken}`)
       .expect(200);
+
+    // Idempotent revoke + listing no longer returns cancelled invite
+    await request(app.getHttpServer())
+      .delete(`/v1/invitations/${invRevoke.body.id}`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    const afterRevoke = await request(app.getHttpServer())
+      .get('/v1/students')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    expect(
+      afterRevoke.body.pendingInvitations.some((i: { id: string }) => i.id === invRevoke.body.id),
+    ).toBe(false);
 
     await request(app.getHttpServer())
       .post('/v1/invitations/accept')
@@ -1093,9 +1106,33 @@ describe('Movy Backend MVP (e2e)', () => {
       .get('/v1/me/routine-templates')
       .set('Authorization', `Bearer ${trainer.accessToken}`)
       .expect(200);
-    expect(templates.body.items.some((t: { id: string }) => t.id === asTemplate.body.id)).toBe(
-      true,
-    );
+    const listed = templates.body.items.find((t: { id: string }) => t.id === asTemplate.body.id);
+    expect(listed).toBeTruthy();
+    expect(listed.name).toBe('Modelo Hipertrofia');
+    expect(typeof listed.workoutCount).toBe('number');
+    expect(listed.workoutCount).toBeGreaterThanOrEqual(1);
+    expect(typeof listed.estimatedDurationMinutes).toBe('number');
+    expect(asTemplate.body.estimatedDurationMinutes).toBe(listed.estimatedDurationMinutes);
+    expect(asTemplate.body.workouts[0].estimatedDurationMinutes).toBeGreaterThan(0);
+
+    const renamed = await request(app.getHttpServer())
+      .patch(`/v1/routine-templates/${asTemplate.body.id}`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({ name: 'Modelo Hipertrofia v2' })
+      .expect(200);
+    expect(renamed.body.name).toBe('Modelo Hipertrofia v2');
+    expect(renamed.body.estimatedDurationMinutes).toBe(listed.estimatedDurationMinutes);
+
+    const otherTrainer = await registerUser('Other Trainer Templates', 'otpl', ['PERSONAL']);
+    await request(app.getHttpServer())
+      .patch(`/v1/routine-templates/${asTemplate.body.id}`)
+      .set('Authorization', `Bearer ${otherTrainer.accessToken}`)
+      .send({ name: 'Hack' })
+      .expect(404);
+    await request(app.getHttpServer())
+      .delete(`/v1/routine-templates/${asTemplate.body.id}`)
+      .set('Authorization', `Bearer ${otherTrainer.accessToken}`)
+      .expect(404);
 
     const applied = await request(app.getHttpServer())
       .post(`/v1/routine-templates/${asTemplate.body.id}/apply`)
@@ -1105,6 +1142,29 @@ describe('Movy Backend MVP (e2e)', () => {
     expect(applied.body.kind).toBe('ASSIGNED');
     expect(applied.body.status).toBe('DRAFT');
     expect(applied.body.traineeId).toBe(student.id);
+    expect(applied.body.estimatedDurationMinutes).toBe(asTemplate.body.estimatedDurationMinutes);
+
+    const deleted = await request(app.getHttpServer())
+      .delete(`/v1/routine-templates/${asTemplate.body.id}`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    expect(deleted.body).toEqual({ deleted: true, id: asTemplate.body.id });
+
+    const templatesAfterDelete = await request(app.getHttpServer())
+      .get('/v1/me/routine-templates')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    expect(
+      templatesAfterDelete.body.items.some((t: { id: string }) => t.id === asTemplate.body.id),
+    ).toBe(false);
+
+    // Applied student plan survives template deletion
+    const appliedStillThere = await request(app.getHttpServer())
+      .get(`/v1/routines/${applied.body.id}`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    expect(appliedStillThere.body.name).toBe('Aplicado do modelo');
+    expect(appliedStillThere.body.kind).toBe('ASSIGNED');
 
     const updated = await request(app.getHttpServer())
       .put(`/v1/routines/${routineId}`)
@@ -1385,7 +1445,12 @@ describe('Movy Backend MVP (e2e)', () => {
     const invited = await request(app.getHttpServer())
       .post('/v1/invitations')
       .set('Authorization', `Bearer ${trainer.accessToken}`)
-      .send({ email: student.email, expiresInHours: 48 })
+      .send({
+        email: student.email,
+        expiresInHours: 48,
+        name: 'Marina Costa',
+        goal: 'HYPERTROPHY',
+      })
       .expect(201);
 
     expect(invited.body.inviteeEmail).toBe(student.email);
@@ -1402,6 +1467,11 @@ describe('Movy Backend MVP (e2e)', () => {
     const pending = students.body.pendingInvitations.find((i: { id: string }) => i.id === invitationId);
     expect(pending.emailDeliveryStatus).toBe('SENT');
     expect(pending.inviteeEmail).toBe(student.email);
+    expect(pending.name).toBe('Marina Costa');
+    expect(pending.goal).toBe('HYPERTROPHY');
+    expect(pending.status).toBe('PENDING');
+    expect(pending.createdAt).toBeTruthy();
+    expect(pending.expiresAt).toBeTruthy();
 
     const resent = await request(app.getHttpServer())
       .post(`/v1/invitations/${invitationId}/resend`)
@@ -3059,5 +3129,52 @@ describe('Movy Backend MVP (e2e)', () => {
       .send({ confirmEmail: student.email })
       .expect(200);
     expect(await prisma.anamnesisVersion.count({ where: { studentId: student.id } })).toBe(0);
+  });
+
+  it('BUG-08: PATCH /me name/CREF and authenticated password change', async () => {
+    const personal = await registerUser('Perfil Personal', 'perfil-pt', ['PERSONAL']);
+    const auth = `Bearer ${personal.accessToken}`;
+
+    const me = await request(app.getHttpServer()).get('/v1/me').set('Authorization', auth).expect(200);
+    expect(me.body.cref).toBeNull();
+
+    const patched = await request(app.getHttpServer())
+      .patch('/v1/me')
+      .set('Authorization', auth)
+      .send({ name: 'Ana CREF', cref: '123456-G/SP' })
+      .expect(200);
+    expect(patched.body.name).toBe('Ana CREF');
+    expect(patched.body.cref).toBe('123456-G/SP');
+
+    await request(app.getHttpServer())
+      .patch('/v1/me')
+      .set('Authorization', auth)
+      .send({ cref: 'invalid' })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/v1/auth/password/change')
+      .set('Authorization', auth)
+      .send({ currentPassword: 'wrong-password', newPassword: 'N3wStr0ngP@ss!' })
+      .expect(400)
+      .expect((res) => {
+        expect(res.body.error.code).toBe('CURRENT_PASSWORD_INVALID');
+      });
+
+    await request(app.getHttpServer())
+      .post('/v1/auth/password/change')
+      .set('Authorization', auth)
+      .send({ currentPassword: personal.password, newPassword: 'N3wStr0ngP@ss!' })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post('/v1/auth/login')
+      .send({ email: personal.email, password: personal.password })
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .post('/v1/auth/login')
+      .send({ email: personal.email, password: 'N3wStr0ngP@ss!' })
+      .expect(200);
   });
 });

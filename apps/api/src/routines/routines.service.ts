@@ -15,11 +15,16 @@ import type {
   CreateRoutineDto,
   ListRoutinesQueryDto,
   PlannedSetInputDto,
+  RenameRoutineTemplateDto,
   ReplaceRoutineDto,
   WorkoutExerciseInputDto,
   WorkoutInputDto,
   WorkoutSegmentInputDto,
 } from './dto/routines.dto';
+import {
+  estimateRoutineDurationMinutes,
+  estimateWorkoutDurationMinutes,
+} from './estimated-duration.util';
 
 interface RoutineCursor {
   createdAt: string;
@@ -85,6 +90,44 @@ const ROUTINE_DETAIL_INCLUDE = {
 
 type RoutineWithDetails = Prisma.RoutineGetPayload<{ include: typeof ROUTINE_DETAIL_INCLUDE }>;
 
+/** Prescription fields needed to compute estimatedDurationMinutes on summaries. */
+const WORKOUT_DURATION_SELECT = {
+  modality: true,
+  exercises: {
+    select: {
+      restSeconds: true,
+      plannedSets: {
+        select: {
+          targetReps: true,
+          targetSeconds: true,
+          restSeconds: true,
+        },
+      },
+    },
+  },
+  segments: {
+    where: { parentId: null },
+    select: {
+      role: true,
+      repeatCount: true,
+      targetDistanceMeters: true,
+      targetDurationSeconds: true,
+      targetPaceSecPerKmMin: true,
+      targetPaceSecPerKmMax: true,
+      children: {
+        select: {
+          role: true,
+          repeatCount: true,
+          targetDistanceMeters: true,
+          targetDurationSeconds: true,
+          targetPaceSecPerKmMin: true,
+          targetPaceSecPerKmMax: true,
+        },
+      },
+    },
+  },
+} satisfies Prisma.WorkoutSelect;
+
 const ROUTINE_SUMMARY_SELECT = {
   id: true,
   authorId: true,
@@ -95,6 +138,10 @@ const ROUTINE_SUMMARY_SELECT = {
   revision: true,
   createdAt: true,
   updatedAt: true,
+  workouts: {
+    orderBy: { position: 'asc' as const },
+    select: WORKOUT_DURATION_SELECT,
+  },
 } satisfies Prisma.RoutineSelect;
 
 @Injectable()
@@ -339,6 +386,40 @@ export class RoutinesService {
     });
 
     return this.serializeRoutine(created);
+  }
+
+  async renameTemplate(authorId: string, templateId: string, dto: RenameRoutineTemplateDto) {
+    const template = await this.prisma.routine.findFirst({
+      where: { id: templateId, authorId, kind: 'TEMPLATE' },
+      select: { id: true },
+    });
+    if (!template) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Routine not found.');
+    }
+
+    const updated = await this.prisma.routine.update({
+      where: { id: template.id },
+      data: { name: dto.name.trim() },
+      select: ROUTINE_SUMMARY_SELECT,
+    });
+    return this.serializeRoutineSummary(updated);
+  }
+
+  /**
+   * Hard-deletes a TEMPLATE. Applied ASSIGNED clones are independent rows and are not affected.
+   * Share links for the template cascade via FK.
+   */
+  async deleteTemplate(authorId: string, templateId: string) {
+    const template = await this.prisma.routine.findFirst({
+      where: { id: templateId, authorId, kind: 'TEMPLATE' },
+      select: { id: true },
+    });
+    if (!template) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Routine not found.');
+    }
+
+    await this.prisma.routine.delete({ where: { id: template.id } });
+    return { deleted: true, id: template.id };
   }
 
   async applyTemplate(authorId: string, templateId: string, dto: ApplyRoutineTemplateDto) {
@@ -1501,6 +1582,8 @@ export class RoutinesService {
       revision: routine.revision,
       createdAt: routine.createdAt.toISOString(),
       updatedAt: routine.updatedAt.toISOString(),
+      workoutCount: routine.workouts.length,
+      estimatedDurationMinutes: estimateRoutineDurationMinutes(routine.workouts),
     };
   }
 
@@ -1553,15 +1636,8 @@ export class RoutinesService {
       revision: routine.revision,
       createdAt: routine.createdAt.toISOString(),
       updatedAt: routine.updatedAt.toISOString(),
-      workouts: routine.workouts.map((w) => ({
-        id: w.id,
-        name: w.name,
-        position: w.position,
-        modality: w.modality,
-        runType: w.runType,
-        scheduledDate: w.scheduledDate?.toISOString().slice(0, 10) ?? null,
-        scheduledWeekday: w.scheduledWeekday,
-        exercises: w.exercises.map((we) => ({
+      workouts: routine.workouts.map((w) => {
+        const exercises = w.exercises.map((we) => ({
           id: we.id,
           exerciseId: we.exerciseId,
           position: we.position,
@@ -1578,9 +1654,28 @@ export class RoutinesService {
             targetLoadKg: ps.targetLoadKg !== null ? Number(ps.targetLoadKg) : null,
             restSeconds: ps.restSeconds,
           })),
-        })),
-        segments: w.segments.map((segment) => this.serializeSegment(segment, segment.children)),
-      })),
+        }));
+        const segments = w.segments.map((segment) =>
+          this.serializeSegment(segment, segment.children),
+        );
+        return {
+          id: w.id,
+          name: w.name,
+          position: w.position,
+          modality: w.modality,
+          runType: w.runType,
+          scheduledDate: w.scheduledDate?.toISOString().slice(0, 10) ?? null,
+          scheduledWeekday: w.scheduledWeekday,
+          estimatedDurationMinutes: estimateWorkoutDurationMinutes({
+            modality: w.modality,
+            exercises,
+            segments,
+          }),
+          exercises,
+          segments,
+        };
+      }),
+      estimatedDurationMinutes: estimateRoutineDurationMinutes(routine.workouts),
     };
   }
 }

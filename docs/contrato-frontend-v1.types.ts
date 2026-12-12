@@ -72,6 +72,7 @@ export type ErrorCode =
   | 'VALIDATION_ERROR'
   | 'UNAUTHORIZED'
   | 'INVALID_CREDENTIALS'
+  | 'CURRENT_PASSWORD_INVALID'
   | 'TOKEN_EXPIRED'
   | 'REFRESH_TOKEN_REUSED'
   | 'RESET_TOKEN_INVALID'
@@ -141,6 +142,8 @@ export interface AuthUserSummary {
   status: UserStatus;
   roles: UserRole[];
   createdAt: ISODateString;
+  /** Present on GET/PATCH /me; null when unset. */
+  cref?: string | null;
   /** Present on GET /me; null when unset. Auth login/register may omit until refreshed via GET /me. */
   avatar?: ProfileAvatarView | null;
 }
@@ -255,6 +258,11 @@ export interface PendingInvitation {
   id: UUID;
   expiresAt: ISODateString;
   createdAt: ISODateString;
+  /** Nome informado na criação do convite. */
+  name: string | null;
+  goal: StudentGoal | null;
+  /** Sempre `PENDING` nesta listagem. */
+  status: 'PENDING';
   inviteeEmail: string | null;
   emailDeliveryStatus: EmailDeliveryStatus;
   lastEmailSentAt: ISODateString | null;
@@ -508,6 +516,10 @@ export interface RoutineSummary {
   revision: number;
   createdAt: ISODateString;
   updatedAt: ISODateString;
+  /** Quantidade de treinos no plano/modelo. */
+  workoutCount: number;
+  /** Soma das estimatedDurationMinutes de cada treino (servidor). */
+  estimatedDurationMinutes: number;
 }
 
 export interface PlannedSetView {
@@ -561,6 +573,8 @@ export interface RoutineWorkoutView {
   /** YYYY-MM-DD quando agendado em data fixa; mutuamente exclusivo com scheduledWeekday. */
   scheduledDate: string | null;
   scheduledWeekday: WorkoutWeekday | null;
+  /** Duração estimada em minutos (BUG-03, calculada no servidor). */
+  estimatedDurationMinutes: number;
   exercises: RoutineExerciseView[];
   segments: WorkoutSegmentView[];
 }
@@ -575,6 +589,8 @@ export interface RoutineDetail {
   revision: number;
   createdAt: ISODateString;
   updatedAt: ISODateString;
+  /** Soma das estimatedDurationMinutes dos treinos. */
+  estimatedDurationMinutes: number;
   workouts: RoutineWorkoutView[];
 }
 
@@ -704,8 +720,9 @@ export interface AvailableWorkoutItem {
   exercises: Array<{ id: UUID; position: number; groupKey: string | null }>;
   /** Segmentos raiz (parentId null). */
   segmentCount: number;
+  /** Duração estimada em minutos (BUG-03). */
+  estimatedDurationMinutes: number;
 }
-
 export interface ExerciseLastLoad {
   loadKg: number | null;
   reps: number | null;
@@ -755,6 +772,7 @@ export interface OfflinePackage {
     runType: RunWorkoutType | null;
     scheduledDate: string | null;
     scheduledWeekday: WorkoutWeekday | null;
+    estimatedDurationMinutes: number;
     exercises: OfflinePackageExercise[];
     segments: WorkoutSegmentView[];
   };

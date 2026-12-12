@@ -95,6 +95,25 @@ export class ResetPasswordDto {
   password!: string;
 }
 
+export class ChangePasswordDto {
+  @ApiProperty({ description: 'Current account password' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  currentPassword!: string;
+
+  @ApiProperty({ example: 'N3wStr0ngP@ss!', minLength: 8, maxLength: 128 })
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  newPassword!: string;
+}
+
+export class ChangePasswordResponseDto {
+  @ApiProperty({ example: true })
+  changed!: true;
+}
+
 export class AuthUserResponseDto {
   @ApiProperty({ format: 'uuid' })
   id!: string;

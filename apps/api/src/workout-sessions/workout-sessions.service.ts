@@ -12,6 +12,7 @@ import { HistoryService } from '../history/history.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NotificationType } from '../notifications/push.types';
 import { RelationshipsService } from '../relationships/relationships.service';
+import { estimateWorkoutDurationMinutes } from '../routines/estimated-duration.util';
 import type { PatchWorkoutSessionDto, SubmitWorkoutSessionDto } from './dto/workout-sessions.dto';
 
 interface WorkoutCursor {
@@ -107,7 +108,40 @@ export class WorkoutSessionsService {
         },
         exercises: {
           orderBy: { position: 'asc' },
-          select: { id: true, position: true, groupKey: true },
+          select: {
+            id: true,
+            position: true,
+            groupKey: true,
+            restSeconds: true,
+            plannedSets: {
+              select: {
+                targetReps: true,
+                targetSeconds: true,
+                restSeconds: true,
+              },
+            },
+          },
+        },
+        segments: {
+          where: { parentId: null },
+          select: {
+            role: true,
+            repeatCount: true,
+            targetDistanceMeters: true,
+            targetDurationSeconds: true,
+            targetPaceSecPerKmMin: true,
+            targetPaceSecPerKmMax: true,
+            children: {
+              select: {
+                role: true,
+                repeatCount: true,
+                targetDistanceMeters: true,
+                targetDurationSeconds: true,
+                targetPaceSecPerKmMin: true,
+                targetPaceSecPerKmMax: true,
+              },
+            },
+          },
         },
         _count: {
           select: {
@@ -132,8 +166,17 @@ export class WorkoutSessionsService {
         routineRevision: w.routine.revision,
         authorId: w.routine.authorId,
         exerciseCount: w._count.exercises,
-        exercises: w.exercises,
+        exercises: w.exercises.map((e) => ({
+          id: e.id,
+          position: e.position,
+          groupKey: e.groupKey,
+        })),
         segmentCount: w._count.segments,
+        estimatedDurationMinutes: estimateWorkoutDurationMinutes({
+          modality: w.modality,
+          exercises: w.exercises,
+          segments: w.segments,
+        }),
       })),
       limit,
       (last) => ({ position: last.position, id: last.id }),
@@ -220,6 +263,68 @@ export class WorkoutSessionsService {
     const exerciseIds = workout.exercises.map((we) => we.exerciseId);
     const lastLoadMap = await this.historyService.getLastLoadsForExercises(userId, exerciseIds);
 
+    const exercises = workout.exercises.map((we) => ({
+      id: we.id,
+      exerciseId: we.exerciseId,
+      position: we.position,
+      restSeconds: we.restSeconds,
+      groupKey: we.groupKey,
+      notes: we.notes,
+      exercise: {
+        id: we.exercise.id,
+        name: we.exercise.name,
+        instructions: we.exercise.instructions,
+        category: we.exercise.category,
+        exerciseType: we.exercise.exerciseType,
+        videoUrl: we.exercise.videoUrl,
+        muscles: we.exercise.muscles.map((m) => ({
+          id: m.muscle.id,
+          name: m.muscle.name,
+          slug: m.muscle.slug,
+          role: m.role,
+        })),
+        media: we.exercise.media.map((em) => ({
+          id: em.mediaAsset.id,
+          mimeType: em.mediaAsset.mimeType,
+          byteSize: em.mediaAsset.byteSize,
+          position: em.position,
+        })),
+      },
+      lastLoad: lastLoadMap.get(we.exerciseId) ?? null,
+      plannedSets: we.plannedSets.map((ps) => ({
+        id: ps.id,
+        position: ps.position,
+        type: ps.type,
+        targetReps: ps.targetReps,
+        targetSeconds: ps.targetSeconds,
+        targetLoadKg: ps.targetLoadKg !== null ? Number(ps.targetLoadKg) : null,
+        restSeconds: ps.restSeconds,
+      })),
+    }));
+    const segments = workout.segments.map((segment) => ({
+      id: segment.id,
+      position: segment.position,
+      role: segment.role,
+      repeatCount: segment.repeatCount,
+      targetDistanceMeters: segment.targetDistanceMeters,
+      targetDurationSeconds: segment.targetDurationSeconds,
+      targetPaceSecPerKmMin: segment.targetPaceSecPerKmMin,
+      targetPaceSecPerKmMax: segment.targetPaceSecPerKmMax,
+      notes: segment.notes,
+      children: segment.children.map((child) => ({
+        id: child.id,
+        position: child.position,
+        role: child.role,
+        repeatCount: child.repeatCount,
+        targetDistanceMeters: child.targetDistanceMeters,
+        targetDurationSeconds: child.targetDurationSeconds,
+        targetPaceSecPerKmMin: child.targetPaceSecPerKmMin,
+        targetPaceSecPerKmMax: child.targetPaceSecPerKmMax,
+        notes: child.notes,
+        children: [],
+      })),
+    }));
+
     return {
       fetchedAt: new Date().toISOString(),
       routineId: workout.routine.id,
@@ -233,67 +338,13 @@ export class WorkoutSessionsService {
         runType: workout.runType,
         scheduledDate: workout.scheduledDate?.toISOString().slice(0, 10) ?? null,
         scheduledWeekday: workout.scheduledWeekday,
-        exercises: workout.exercises.map((we) => ({
-          id: we.id,
-          exerciseId: we.exerciseId,
-          position: we.position,
-          restSeconds: we.restSeconds,
-          groupKey: we.groupKey,
-          notes: we.notes,
-          exercise: {
-            id: we.exercise.id,
-            name: we.exercise.name,
-            instructions: we.exercise.instructions,
-            category: we.exercise.category,
-            exerciseType: we.exercise.exerciseType,
-            videoUrl: we.exercise.videoUrl,
-            muscles: we.exercise.muscles.map((m) => ({
-              id: m.muscle.id,
-              name: m.muscle.name,
-              slug: m.muscle.slug,
-              role: m.role,
-            })),
-            media: we.exercise.media.map((em) => ({
-              id: em.mediaAsset.id,
-              mimeType: em.mediaAsset.mimeType,
-              byteSize: em.mediaAsset.byteSize,
-              position: em.position,
-            })),
-          },
-          lastLoad: lastLoadMap.get(we.exerciseId) ?? null,
-          plannedSets: we.plannedSets.map((ps) => ({
-            id: ps.id,
-            position: ps.position,
-            type: ps.type,
-            targetReps: ps.targetReps,
-            targetSeconds: ps.targetSeconds,
-            targetLoadKg: ps.targetLoadKg !== null ? Number(ps.targetLoadKg) : null,
-            restSeconds: ps.restSeconds,
-          })),
-        })),
-        segments: workout.segments.map((segment) => ({
-          id: segment.id,
-          position: segment.position,
-          role: segment.role,
-          repeatCount: segment.repeatCount,
-          targetDistanceMeters: segment.targetDistanceMeters,
-          targetDurationSeconds: segment.targetDurationSeconds,
-          targetPaceSecPerKmMin: segment.targetPaceSecPerKmMin,
-          targetPaceSecPerKmMax: segment.targetPaceSecPerKmMax,
-          notes: segment.notes,
-          children: segment.children.map((child) => ({
-            id: child.id,
-            position: child.position,
-            role: child.role,
-            repeatCount: child.repeatCount,
-            targetDistanceMeters: child.targetDistanceMeters,
-            targetDurationSeconds: child.targetDurationSeconds,
-            targetPaceSecPerKmMin: child.targetPaceSecPerKmMin,
-            targetPaceSecPerKmMax: child.targetPaceSecPerKmMax,
-            notes: child.notes,
-            children: [],
-          })),
-        })),
+        estimatedDurationMinutes: estimateWorkoutDurationMinutes({
+          modality: workout.modality,
+          exercises,
+          segments,
+        }),
+        exercises,
+        segments,
       },
     };
   }

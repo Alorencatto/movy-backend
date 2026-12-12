@@ -5,7 +5,7 @@ import { AppException } from '../common/errors/app.exception';
 import { PrismaService } from '../database/prisma.service';
 import { type AvatarView, MediaService } from '../media/media.service';
 import { anonymizedDeletedEmail, anonymizedDeletedName } from './account-deletion.util';
-import type { DeleteAccountDto } from './dto/users.dto';
+import type { DeleteAccountDto, UpdateMeDto } from './dto/users.dto';
 
 export interface UserProfileView {
   id: string;
@@ -14,6 +14,7 @@ export interface UserProfileView {
   status: string;
   roles: UserRole[];
   createdAt: string;
+  cref: string | null;
   avatar: AvatarView | null;
 }
 
@@ -32,6 +33,7 @@ export class UsersService {
         name: true,
         email: true,
         status: true,
+        cref: true,
         createdAt: true,
         roles: {
           select: { role: true },
@@ -46,6 +48,53 @@ export class UsersService {
       throw new AppException(HttpStatus.UNAUTHORIZED, ErrorCode.UNAUTHORIZED, 'User not active.');
     }
 
+    return this.toProfileView(user);
+  }
+
+  async updateMe(userId: string, dto: UpdateMeDto): Promise<UserProfileView> {
+    if (dto.name === undefined && dto.cref === undefined) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        'Provide name and/or cref to update.',
+      );
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.cref !== undefined ? { cref: dto.cref } : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        status: true,
+        cref: true,
+        createdAt: true,
+        roles: { select: { role: true } },
+        avatarMedia: { select: { id: true, mimeType: true, status: true } },
+      },
+    });
+
+    if (updated.status !== 'ACTIVE') {
+      throw new AppException(HttpStatus.UNAUTHORIZED, ErrorCode.UNAUTHORIZED, 'User not active.');
+    }
+
+    return this.toProfileView(updated);
+  }
+
+  private toProfileView(user: {
+    id: string;
+    name: string;
+    email: string;
+    status: string;
+    cref: string | null;
+    createdAt: Date;
+    roles: Array<{ role: string }>;
+    avatarMedia: { id: string; mimeType: string; status: string } | null;
+  }): UserProfileView {
     const avatarMedia =
       user.avatarMedia && user.avatarMedia.status === 'ACTIVE'
         ? { id: user.avatarMedia.id, mimeType: user.avatarMedia.mimeType }
@@ -58,6 +107,7 @@ export class UsersService {
       status: user.status,
       roles: user.roles.map((r) => r.role as UserRole),
       createdAt: user.createdAt.toISOString(),
+      cref: user.cref,
       avatar: this.mediaService.buildAvatarView(avatarMedia),
     };
   }
@@ -204,6 +254,7 @@ export class UsersService {
           email: anonymizedDeletedEmail(userId),
           passwordHash: scrambledPasswordHash,
           avatarMediaId: null,
+          cref: null,
         },
       });
 

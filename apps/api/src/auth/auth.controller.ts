@@ -7,6 +7,8 @@ import { extractClientIp } from '../common/throttler/app-throttler.guard';
 import { AuthService } from './auth.service';
 import {
   AuthSessionResponseDto,
+  ChangePasswordDto,
+  ChangePasswordResponseDto,
   ForgotPasswordDto,
   ForgotPasswordResponseDto,
   LoginDto,
@@ -105,5 +107,18 @@ export class AuthController {
   @ApiResponse({ status: 400, description: 'RESET_TOKEN_INVALID or validation error' })
   resetPassword(@Body() dto: ResetPasswordDto) {
     return this.authService.resetPassword(dto);
+  }
+
+  @Post('password/change')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @ApiOperation({
+    summary: 'Change password while authenticated; revokes all refresh sessions',
+  })
+  @ApiResponse({ status: 200, description: 'Password changed', type: ChangePasswordResponseDto })
+  @ApiResponse({ status: 400, description: 'CURRENT_PASSWORD_INVALID or validation error' })
+  changePassword(@CurrentUser() user: AuthUser, @Body() dto: ChangePasswordDto) {
+    return this.authService.changePassword(user.id, dto);
   }
 }

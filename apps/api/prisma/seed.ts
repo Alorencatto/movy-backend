@@ -1,4 +1,6 @@
 import { ExerciseType, MuscleRole, PrismaClient } from '@prisma/client';
+import { dedupeGlobalExercises } from '../src/exercises/dedupe-global-exercises';
+import { titleCaseExerciseName } from '../src/exercises/exercise-name.util';
 
 const prisma = new PrismaClient();
 
@@ -129,18 +131,21 @@ async function main(): Promise<void> {
   }
 
   for (const ex of PILOT_EXERCISES) {
+    const name = titleCaseExerciseName(ex.name);
     await prisma.exercise.upsert({
       where: { id: ex.id },
       update: {
-        name: ex.name,
+        name,
         category: ex.category,
         exerciseType: ex.exerciseType,
         instructions: ex.instructions,
+        status: 'ACTIVE',
+        ownerId: null,
       },
       create: {
         id: ex.id,
         ownerId: null,
-        name: ex.name,
+        name,
         category: ex.category,
         exerciseType: ex.exerciseType,
         instructions: ex.instructions,
@@ -168,7 +173,11 @@ async function main(): Promise<void> {
     }
   }
 
-  console.log(`Seeded ${MUSCLES.length} muscles and ${PILOT_EXERCISES.length} global exercises.`);
+  const dedupe = await dedupeGlobalExercises(prisma);
+  console.log(
+    `Seeded ${MUSCLES.length} muscles and ${PILOT_EXERCISES.length} global exercises.` +
+      (dedupe.merged > 0 ? ` Deduped ${dedupe.merged} duplicate(s) in ${dedupe.groups} group(s).` : ''),
+  );
 }
 
 main()
