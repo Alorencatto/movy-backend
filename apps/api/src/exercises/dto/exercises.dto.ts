@@ -1,9 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ExerciseType, MuscleRole } from '@prisma/client';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayUnique,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsIn,
   IsOptional,
@@ -170,4 +171,17 @@ export class ListExercisesQueryDto extends CursorPaginationQueryDto {
   @IsOptional()
   @IsUUID()
   studioId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'When true, only exercises with ACTIVE exercise media or a videoUrl. When false, only without both.',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => {
+    if (value === true || value === 'true' || value === '1') return true;
+    if (value === false || value === 'false' || value === '0') return false;
+    return value;
+  })
+  @IsBoolean()
+  hasMedia?: boolean;
 }

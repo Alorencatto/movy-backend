@@ -531,6 +531,8 @@ model Routine {
   name      String        @db.VarChar(150)
   status    RoutineStatus @default(DRAFT)
   kind      RoutineKind   @default(ASSIGNED)
+  /// Curated Movy catalog template; read-only for personals (apply/copy only).
+  isSystem  Boolean       @default(false) @map("is_system")
   revision  Int           @default(1)
   createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -546,6 +548,7 @@ model Routine {
   @@index([authorId, traineeId], map: "idx_routines_author_trainee")
   @@index([authorId, kind], map: "idx_routines_author_kind")
   @@index([studioId, kind], map: "idx_routines_studio_kind")
+  @@index([kind, isSystem], map: "idx_routines_kind_is_system")
   @@map("routines")
 }
 

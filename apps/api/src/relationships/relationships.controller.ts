@@ -40,6 +40,18 @@ export class RelationshipsController {
     return this.relationshipsService.listMyTrainers(user.id);
   }
 
+  @Get('me/portfolio')
+  @Roles(UserRole.PERSONAL)
+  @ApiOperation({
+    summary: 'Portfolio health for the home screen (counters + actionable alerts)',
+    description:
+      'stalled = active students with no finished session in the last 7 days (or never). Uses finishedAt, not sync time.',
+  })
+  @ApiResponse({ status: 200, description: 'Portfolio totals and prioritized alerts' })
+  getPortfolio(@CurrentUser() user: AuthUser) {
+    return this.relationshipsService.getPortfolio(user.id);
+  }
+
   @Get('students')
   @Roles(UserRole.PERSONAL)
   @ApiOperation({ summary: 'List linked students by status and pending invitations' })

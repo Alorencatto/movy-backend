@@ -365,12 +365,40 @@ export class RenameRoutineTemplateDto {
 }
 
 const routineStatuses = ['DRAFT', 'ACTIVE', 'ARCHIVED'] as const;
+const templateScopes = ['all', 'system', 'mine', 'studio'] as const;
 
 export class ListRoutinesQueryDto extends CursorPaginationQueryDto {
   @ApiPropertyOptional({ enum: routineStatuses })
   @IsOptional()
   @IsIn(routineStatuses)
   status?: (typeof routineStatuses)[number];
+
+  @ApiPropertyOptional({
+    enum: templateScopes,
+    default: 'all',
+    description:
+      'Template list only: system=Movy curated, mine=own personal templates, studio=unit libraries, all=union',
+  })
+  @IsOptional()
+  @IsIn(templateScopes)
+  scope?: (typeof templateScopes)[number];
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'When scope=studio, filter a single studio library (must be a membership)',
+  })
+  @IsOptional()
+  @IsUUID()
+  studioId?: string;
+}
+
+export class DuplicateWorkoutDto {
+  @ApiPropertyOptional({ minLength: 2, maxLength: 150 })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(150)
+  name?: string;
 }
 
 export class RoutineStatusResponseDto {

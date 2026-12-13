@@ -56,6 +56,145 @@ export class RelationshipsService {
     this.defaultInvitationTtlHours = configService.get('INVITATION_TTL_HOURS', { infer: true });
   }
 
+  /**
+   * Home/portfolio summary for the personal: counters + actionable alerts.
+   * Inactivity uses session finishedAt (real execution time), threshold 7 days.
+   */
+  async getPortfolio(trainerId: string) {
+    const inactivityDaysThreshold = 7;
+    const now = new Date();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const since7d = new Date(now.getTime() - 7 * dayMs);
+    const since30d = new Date(now.getTime() - 30 * dayMs);
+
+    const links = await this.prisma.trainerStudentLink.findMany({
+      where: { trainerId, status: 'ACTIVE' },
+      select: {
+        studentId: true,
+        whatsapp: true,
+        studentName: true,
+        student: { select: { id: true, name: true } },
+      },
+    });
+
+    const studentIds = links.map((l) => l.studentId);
+    const active = studentIds.length;
+
+    if (active === 0) {
+      return {
+        inactivityDaysThreshold,
+        totals: {
+          active: 0,
+          stalled: 0,
+          withoutActivePlan: 0,
+          adherence7dPercent: null,
+          adherence30dPercent: null,
+        },
+        alerts: [],
+      };
+    }
+
+    const [lastWorkoutByStudent, activePlanRows, trained7d, trained30d] = await Promise.all([
+      this.getLastWorkoutAtByTraineeIds(studentIds),
+      this.prisma.routine.findMany({
+        where: {
+          traineeId: { in: studentIds },
+          kind: 'ASSIGNED',
+          status: 'ACTIVE',
+        },
+        select: { traineeId: true },
+        distinct: ['traineeId'],
+      }),
+      this.prisma.workoutSession.findMany({
+        where: {
+          traineeId: { in: studentIds },
+          finishedAt: { gte: since7d },
+        },
+        select: { traineeId: true },
+        distinct: ['traineeId'],
+      }),
+      this.prisma.workoutSession.findMany({
+        where: {
+          traineeId: { in: studentIds },
+          finishedAt: { gte: since30d },
+        },
+        select: { traineeId: true },
+        distinct: ['traineeId'],
+      }),
+    ]);
+
+    const withActivePlan = new Set(activePlanRows.map((r) => r.traineeId));
+    const trained7dSet = new Set(trained7d.map((r) => r.traineeId));
+    const trained30dSet = new Set(trained30d.map((r) => r.traineeId));
+
+    type Alert = {
+      studentId: string;
+      name: string;
+      whatsapp: string | null;
+      kind: 'INACTIVE' | 'NO_ACTIVE_PLAN';
+      lastWorkoutAt: string | null;
+      daysSinceLastWorkout: number | null;
+    };
+
+    const alerts: Alert[] = [];
+    let stalled = 0;
+    let withoutActivePlan = 0;
+
+    for (const link of links) {
+      const lastWorkoutAt = lastWorkoutByStudent.get(link.studentId) ?? null;
+      const days = lastWorkoutAt ? daysSinceUtc(lastWorkoutAt, now) : null;
+      const isStalled = days === null || days >= inactivityDaysThreshold;
+      const hasPlan = withActivePlan.has(link.studentId);
+      const name = link.studentName?.trim() || link.student.name;
+
+      if (isStalled) stalled += 1;
+      if (!hasPlan) withoutActivePlan += 1;
+
+      if (!hasPlan) {
+        alerts.push({
+          studentId: link.studentId,
+          name,
+          whatsapp: link.whatsapp,
+          kind: 'NO_ACTIVE_PLAN',
+          lastWorkoutAt: lastWorkoutAt?.toISOString() ?? null,
+          daysSinceLastWorkout: days,
+        });
+      } else if (isStalled) {
+        alerts.push({
+          studentId: link.studentId,
+          name,
+          whatsapp: link.whatsapp,
+          kind: 'INACTIVE',
+          lastWorkoutAt: lastWorkoutAt?.toISOString() ?? null,
+          daysSinceLastWorkout: days,
+        });
+      }
+    }
+
+    alerts.sort((a, b) => {
+      if (a.kind !== b.kind) {
+        return a.kind === 'NO_ACTIVE_PLAN' ? -1 : 1;
+      }
+      const da = a.daysSinceLastWorkout ?? Number.POSITIVE_INFINITY;
+      const db = b.daysSinceLastWorkout ?? Number.POSITIVE_INFINITY;
+      return db - da;
+    });
+
+    const pct = (count: number) => Math.round((count / active) * 100);
+
+    return {
+      inactivityDaysThreshold,
+      totals: {
+        active,
+        stalled,
+        withoutActivePlan,
+        adherence7dPercent: pct(trained7dSet.size),
+        adherence30dPercent: pct(trained30dSet.size),
+      },
+      alerts: alerts.slice(0, 50),
+    };
+  }
+
   async hasActiveLink(trainerId: string, studentId: string): Promise<boolean> {
     const link = await this.prisma.trainerStudentLink.findFirst({
       where: {

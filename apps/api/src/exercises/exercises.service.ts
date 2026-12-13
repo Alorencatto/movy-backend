@@ -133,6 +133,37 @@ export class ExercisesService {
               },
             ]
           : []),
+        ...(query.hasMedia === true
+          ? [
+              {
+                OR: [
+                  { videoUrl: { not: null } },
+                  {
+                    media: {
+                      some: { mediaAsset: { status: 'ACTIVE' as const, purpose: 'EXERCISE' as const } },
+                    },
+                  },
+                ],
+              },
+            ]
+          : query.hasMedia === false
+            ? [
+                {
+                  AND: [
+                    { OR: [{ videoUrl: null }, { videoUrl: '' }] },
+                    {
+                      NOT: {
+                        media: {
+                          some: {
+                            mediaAsset: { status: 'ACTIVE' as const, purpose: 'EXERCISE' as const },
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              ]
+            : []),
         ...(decoded
           ? [
               {
@@ -371,11 +402,14 @@ export class ExercisesService {
   }
 
   private serializeExercise(row: Prisma.ExerciseGetPayload<{ select: typeof EXERCISE_SELECT }>) {
+    const origin: 'SYSTEM' | 'PERSONAL' | 'STUDIO' =
+      row.studioId != null ? 'STUDIO' : row.ownerId == null ? 'SYSTEM' : 'PERSONAL';
     return {
       id: row.id,
       ownerId: row.ownerId,
       studioId: row.studioId,
       isGlobal: row.ownerId === null && row.studioId === null,
+      origin,
       name: row.name,
       instructions: row.instructions,
       category: row.category,

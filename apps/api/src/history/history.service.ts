@@ -6,6 +6,7 @@ import type { CursorPaginationQueryDto } from '../common/pagination/pagination-q
 import { PrismaService } from '../database/prisma.service';
 import { RelationshipsService } from '../relationships/relationships.service';
 import type { LoadEvolutionQueryDto } from './dto/load-evolution.dto';
+import type { StudentTimelineQueryDto } from './dto/student-timeline.dto';
 import {
   aggregateLoadEvolution,
   assertLoadEvolutionWindow,
@@ -23,6 +24,33 @@ interface HistoryCursor {
   startedAt: string;
   sessionId: string;
 }
+
+interface TimelineCursor {
+  occurredAt: string;
+  id: string;
+  type: string;
+}
+
+type TimelineItem =
+  | {
+      type: 'WORKOUT_SESSION';
+      id: string;
+      occurredAt: string;
+      modality: string;
+      workoutName: string;
+      feedback: string | null;
+      effortRating: number | null;
+      startedAt: string;
+      finishedAt: string;
+    }
+  | {
+      type: 'PLAN_ACTIVATED';
+      id: string;
+      occurredAt: string;
+      routineId: string;
+      routineName: string;
+      revision: number;
+    };
 
 @Injectable()
 export class HistoryService {
@@ -214,6 +242,112 @@ export class HistoryService {
   ) {
     await this.relationshipsService.assertOpenLink(trainerId, studentId);
     return this.getLoadEvolutionForTrainee(studentId, exerciseId, query);
+  }
+
+  /**
+   * Unified student timeline for the personal fiche.
+   * Session dates use finishedAt (real execution), not server sync time.
+   */
+  async getStudentTimeline(
+    trainerId: string,
+    studentId: string,
+    query: StudentTimelineQueryDto,
+  ) {
+    await this.relationshipsService.assertOpenLink(trainerId, studentId);
+
+    const periodDays = query.periodDays ?? 90;
+    const limit = query.limit ?? 20;
+    const decoded = query.cursor ? decodeCursor<TimelineCursor>(query.cursor) : null;
+    const since = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000);
+
+    const [sessions, activePlans] = await Promise.all([
+      this.prisma.workoutSession.findMany({
+        where: {
+          traineeId: studentId,
+          finishedAt: { gte: since },
+        },
+        orderBy: [{ finishedAt: 'desc' }, { id: 'desc' }],
+        take: 200,
+        select: {
+          id: true,
+          modality: true,
+          workoutNameSnapshot: true,
+          feedback: true,
+          effortRating: true,
+          startedAt: true,
+          finishedAt: true,
+        },
+      }),
+      this.prisma.routine.findMany({
+        where: {
+          traineeId: studentId,
+          authorId: trainerId,
+          kind: 'ASSIGNED',
+          status: 'ACTIVE',
+          updatedAt: { gte: since },
+        },
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+        take: 50,
+        select: {
+          id: true,
+          name: true,
+          revision: true,
+          updatedAt: true,
+        },
+      }),
+    ]);
+
+    const items: TimelineItem[] = [
+      ...sessions.map(
+        (s): TimelineItem => ({
+          type: 'WORKOUT_SESSION',
+          id: s.id,
+          occurredAt: s.finishedAt.toISOString(),
+          modality: s.modality,
+          workoutName: s.workoutNameSnapshot,
+          feedback: s.feedback,
+          effortRating: s.effortRating,
+          startedAt: s.startedAt.toISOString(),
+          finishedAt: s.finishedAt.toISOString(),
+        }),
+      ),
+      ...activePlans.map(
+        (r): TimelineItem => ({
+          type: 'PLAN_ACTIVATED',
+          id: r.id,
+          occurredAt: r.updatedAt.toISOString(),
+          routineId: r.id,
+          routineName: r.name,
+          revision: r.revision,
+        }),
+      ),
+    ];
+
+    items.sort((a, b) => {
+      const cmp = b.occurredAt.localeCompare(a.occurredAt);
+      if (cmp !== 0) return cmp;
+      if (a.type !== b.type) return a.type < b.type ? -1 : 1;
+      return b.id.localeCompare(a.id);
+    });
+
+    const filtered = decoded
+      ? items.filter((item) => {
+          if (item.occurredAt < decoded.occurredAt) return true;
+          if (item.occurredAt > decoded.occurredAt) return false;
+          if (item.type > decoded.type) return true;
+          if (item.type < decoded.type) return false;
+          return item.id < decoded.id;
+        })
+      : items;
+
+    return {
+      periodDays,
+      ...buildPaginatedResponse(filtered, limit, (last) => ({
+        occurredAt: last.occurredAt,
+        id: last.id,
+        type: last.type,
+      })),
+    };
   }
 
   private async getLoadEvolutionForTrainee(

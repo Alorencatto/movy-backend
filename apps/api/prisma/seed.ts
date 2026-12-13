@@ -1,8 +1,19 @@
 import { ExerciseType, MuscleRole, PrismaClient } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { dedupeGlobalExercises } from '../src/exercises/dedupe-global-exercises';
 import { titleCaseExerciseName } from '../src/exercises/exercise-name.util';
 
 const prisma = new PrismaClient();
+
+/** Catalog author for Movy system templates (login disabled). */
+const SYSTEM_AUTHOR_ID = '00000000-0000-4000-8000-0000000000aa';
+const SYSTEM_AUTHOR_EMAIL = 'system@movytreinos.internal';
+/** Unusable argon2id placeholder (same pattern as auth bootstrap). */
+const UNUSABLE_PASSWORD_HASH =
+  '$argon2id$v=19$m=65536,t=3,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+const SYSTEM_TEMPLATE_FULL_BODY_ID = '20000000-0000-4000-8000-000000000001';
+const SYSTEM_TEMPLATE_HYPERTROPHY_A_ID = '20000000-0000-4000-8000-000000000002';
 
 const MUSCLES = [
   { slug: 'chest', name: 'Peitoral' },
@@ -174,10 +185,149 @@ async function main(): Promise<void> {
   }
 
   const dedupe = await dedupeGlobalExercises(prisma);
+
+  await prisma.user.upsert({
+    where: { id: SYSTEM_AUTHOR_ID },
+    update: {
+      name: 'Movy Sistema',
+      email: SYSTEM_AUTHOR_EMAIL,
+      status: 'DISABLED',
+      passwordHash: UNUSABLE_PASSWORD_HASH,
+    },
+    create: {
+      id: SYSTEM_AUTHOR_ID,
+      name: 'Movy Sistema',
+      email: SYSTEM_AUTHOR_EMAIL,
+      status: 'DISABLED',
+      passwordHash: UNUSABLE_PASSWORD_HASH,
+      roles: { create: [{ role: 'PERSONAL' }] },
+    },
+  });
+
+  await seedSystemTemplate({
+    id: SYSTEM_TEMPLATE_FULL_BODY_ID,
+    name: 'Iniciante — Full Body',
+    workouts: [
+      {
+        name: 'Treino A',
+        position: 1,
+        exerciseIds: [
+          '10000000-0000-4000-8000-000000000001',
+          '10000000-0000-4000-8000-000000000002',
+          '10000000-0000-4000-8000-000000000003',
+          '10000000-0000-4000-8000-000000000006',
+        ],
+      },
+      {
+        name: 'Treino B',
+        position: 2,
+        exerciseIds: [
+          '10000000-0000-4000-8000-000000000004',
+          '10000000-0000-4000-8000-000000000005',
+          '10000000-0000-4000-8000-000000000001',
+          '10000000-0000-4000-8000-000000000006',
+        ],
+      },
+    ],
+  });
+
+  await seedSystemTemplate({
+    id: SYSTEM_TEMPLATE_HYPERTROPHY_A_ID,
+    name: 'Hipertrofia A — Superior',
+    workouts: [
+      {
+        name: 'Treino A',
+        position: 1,
+        exerciseIds: [
+          '10000000-0000-4000-8000-000000000002',
+          '10000000-0000-4000-8000-000000000003',
+          '10000000-0000-4000-8000-000000000005',
+        ],
+      },
+    ],
+  });
+
   console.log(
-    `Seeded ${MUSCLES.length} muscles and ${PILOT_EXERCISES.length} global exercises.` +
+    `Seeded ${MUSCLES.length} muscles, ${PILOT_EXERCISES.length} global exercises, and 2 system templates.` +
       (dedupe.merged > 0 ? ` Deduped ${dedupe.merged} duplicate(s) in ${dedupe.groups} group(s).` : ''),
   );
+}
+
+async function seedSystemTemplate(input: {
+  id: string;
+  name: string;
+  workouts: Array<{ name: string; position: number; exerciseIds: string[] }>;
+}): Promise<void> {
+  const existing = await prisma.routine.findUnique({
+    where: { id: input.id },
+    select: { id: true },
+  });
+  if (existing) {
+    await prisma.workout.deleteMany({ where: { routineId: input.id } });
+    await prisma.routine.update({
+      where: { id: input.id },
+      data: {
+        name: input.name,
+        status: 'DRAFT',
+        kind: 'TEMPLATE',
+        isSystem: true,
+        authorId: SYSTEM_AUTHOR_ID,
+        traineeId: SYSTEM_AUTHOR_ID,
+        studioId: null,
+        revision: 1,
+      },
+    });
+  } else {
+    await prisma.routine.create({
+      data: {
+        id: input.id,
+        authorId: SYSTEM_AUTHOR_ID,
+        traineeId: SYSTEM_AUTHOR_ID,
+        name: input.name,
+        status: 'DRAFT',
+        kind: 'TEMPLATE',
+        isSystem: true,
+        revision: 1,
+      },
+    });
+  }
+
+  for (const workout of input.workouts) {
+    const workoutId = randomUUID();
+    await prisma.workout.create({
+      data: {
+        id: workoutId,
+        routineId: input.id,
+        name: workout.name,
+        position: workout.position,
+        modality: 'STRENGTH',
+      },
+    });
+
+    for (let i = 0; i < workout.exerciseIds.length; i += 1) {
+      const exerciseId = workout.exerciseIds[i]!;
+      const weId = randomUUID();
+      await prisma.workoutExercise.create({
+        data: {
+          id: weId,
+          workoutId,
+          exerciseId,
+          position: i + 1,
+          restSeconds: 90,
+        },
+      });
+      await prisma.plannedSet.createMany({
+        data: [1, 2, 3].map((position) => ({
+          id: randomUUID(),
+          workoutExerciseId: weId,
+          position,
+          type: 'WORK' as const,
+          targetReps: 10,
+          restSeconds: 90,
+        })),
+      });
+    }
+  }
 }
 
 main()

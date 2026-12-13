@@ -785,6 +785,7 @@ interface PublicRoutine {
 | POST | `/studios/{id}/migrate-my-students` | Bearer | PERSONAL | Migra links ACTIVE do OWNER |
 | GET | `/studios/{id}/dashboard` | Bearer | PERSONAL | Adesão / treinou hoje / por coach |
 | GET | `/me/trainers` | Bearer | qualquer | Personais vinculados ao aluno |
+| GET | `/me/portfolio` | Bearer | PERSONAL | Saúde da carteira + alertas acionáveis |
 | GET | `/students` | Bearer | PERSONAL | Alunos ativos + convites pendentes |
 | POST | `/invitations` | Bearer | PERSONAL | Cria convite |
 | POST | `/invitations/{id}/resend` | Bearer | PERSONAL | Reenvia e-mail (rotaciona token) |
@@ -830,6 +831,7 @@ interface PublicRoutine {
 | GET | `/routines/{id}` | Bearer | qualquer | Detalhe da rotina |
 | PUT | `/routines/{id}` | Bearer | autor | Upsert do plano (preserva IDs) |
 | POST | `/routines/{id}/copy` | Bearer | autor | Duplica / copia / salva como TEMPLATE |
+| POST | `/routines/{routineId}/workouts/{workoutId}/duplicate` | Bearer | autor | Duplica treino no mesmo plano |
 | GET | `/routines` | Bearer | qualquer | Lista rotinas com filtro de status |
 | POST | `/routines/{id}/activate` | Bearer | autor | Ativa rotina ASSIGNED |
 | POST | `/routines/{id}/archive` | Bearer | autor | Arquiva rotina |
@@ -841,6 +843,7 @@ interface PublicRoutine {
 | GET | `/me/workout-sessions/{id}` | Bearer | qualquer | Detalhe de sessão própria |
 | PATCH | `/me/workout-sessions/{id}` | Bearer | dono | Edita data/duração/feedback |
 | GET | `/students/{id}/workout-sessions` | Bearer | PERSONAL | Sessões do aluno |
+| GET | `/students/{id}/timeline` | Bearer | PERSONAL | Timeline unificada (sessões + planos) |
 | GET | `/me/exercises/{id}/history` | Bearer | qualquer | Histórico por exercício |
 | GET | `/me/exercises/{id}/load-evolution` | Bearer | qualquer | Evolução de carga |
 | GET | `/students/{studentId}/exercises/{id}/load-evolution` | Bearer | PERSONAL | Evolução do aluno |
@@ -1074,6 +1077,41 @@ Erros: `400 VALIDATION_ERROR` se o e-mail não bater.
 
 ### 4.5 Alunos, convites e vínculos
 
+#### `GET /me/portfolio` — Bearer + `PERSONAL`
+
+Resumo da carteira para o Início do personal.
+
+**Resposta 200:**
+
+```json
+{
+  "inactivityDaysThreshold": 7,
+  "totals": {
+    "active": 12,
+    "stalled": 3,
+    "withoutActivePlan": 1,
+    "adherence7dPercent": 67,
+    "adherence30dPercent": 83
+  },
+  "alerts": [
+    {
+      "studentId": "uuid",
+      "name": "João Souza",
+      "whatsapp": "+5511999998888",
+      "kind": "INACTIVE",
+      "lastWorkoutAt": "2026-12-01T18:00:00.000Z",
+      "daysSinceLastWorkout": 11
+    }
+  ]
+}
+```
+
+- Só vínculos `ACTIVE`.
+- `stalled` / `INACTIVE`: último `finishedAt` há ≥ 7 dias **ou** nunca treinou (não usar data de sync).
+- `withoutActivePlan` / `NO_ACTIVE_PLAN`: sem rotina `ASSIGNED` `ACTIVE`.
+- Alertas: até 50; `NO_ACTIVE_PLAN` antes de `INACTIVE`; dentro de `INACTIVE`, mais dias primeiro.
+- Diferente do `stalled` do dashboard Studio (`active - trainedToday`).
+
 #### `GET /students` — Bearer + `PERSONAL`
 
 Query: `limit`, `cursor`, `status=ACTIVE|INACTIVE|ALL` (padrão `ACTIVE`). O filtro se aplica aos alunos vinculados.
@@ -1279,19 +1317,22 @@ Query:
 |---|---|---|
 | `limit` | int | 1–100, padrão 20 |
 | `cursor` | string | cursor opaco |
-| `q` | string | busca em nome e instruções, máx. 100, case-insensitive |
+| `q` | string | busca em nome e instruções, máx. 100, case-insensitive (normaliza acentos) |
 | `category` | string | máx. 80; o servidor aplica `trim().toLowerCase()` |
-| `exerciseType` | enum | `REPS`, `TIME`, `BODYWEIGHT` |
+| `exerciseType` | enum | `REPS`, `TIME`, `BODYWEIGHT`, `DISTANCE` |
 | `muscle` | string | slug do músculo, máx. 80 |
-| `scope` | enum | `all` (padrão), `global`, `mine` |
+| `scope` | enum | `all` (padrão), `global`, `mine`, `studio` |
+| `studioId` | uuid | obrigatório quando `scope=studio` |
+| `hasMedia` | boolean | `true` = mídia ACTIVE (purpose EXERCISE) **ou** `videoUrl`; `false` = sem os dois |
 
-**Resposta 200:** `PaginatedResponse<ExerciseView>`, ordenado por `name` asc.
+**Resposta 200:** `PaginatedResponse<ExerciseView>`, ordenado por `name` asc. Cada item inclui `origin`: `SYSTEM` \| `PERSONAL` \| `STUDIO` (além de `isGlobal` / `studioId`).
 
 Regras de visibilidade:
 
-- `all`: globais (`ownerId: null`) + privados do próprio usuário.
-- `global`: apenas globais.
-- `mine`: apenas do próprio usuário.
+- `all`: globais (`ownerId: null`, `studioId: null`) + privados do usuário + studios do membro.
+- `global`: apenas globais do sistema.
+- `mine`: apenas do próprio usuário (sem studio).
+- `studio`: biblioteca da unidade (`studioId` obrigatório).
 - Apenas exercícios `ACTIVE`.
 - **O aluno não vê exercícios privados do personal na biblioteca**, mesmo vinculado. Eles aparecem na rotina e no offline package.
 
@@ -1680,21 +1721,29 @@ Erros:
 
 #### `GET /me/routine-templates` — Bearer + `PERSONAL`
 
-Lista rotinas `kind=TEMPLATE` do autor. Query: `limit`, `cursor`.
+Lista rotinas `kind=TEMPLATE` visíveis ao personal.
 
-**Resposta 200:** `PaginatedResponse<RoutineSummary>` (inclui `name`, `workoutCount`, `estimatedDurationMinutes`).
+| Query | Valores | Comportamento |
+|---|---|---|
+| `scope` | `all` (padrão) | sistema + meus + studios do membro |
+| | `system` | só `isSystem=true` (Modelos da Movy) |
+| | `mine` | autor, `studioId=null`, `isSystem=false` |
+| | `studio` | templates das unidades; opcional `studioId` |
+| `status`, `limit`, `cursor` | — | iguais às demais listagens de rotina |
+
+**Resposta 200:** `PaginatedResponse<RoutineSummary>` (inclui `name`, `workoutCount`, `estimatedDurationMinutes`, `isSystem`).
 
 #### `PATCH /routine-templates/{id}` — Bearer + `PERSONAL`
 
 Renomeia o modelo. Body: `{ "name": "Novo nome" }` (2–150). Não altera o conteúdo prescrito.
 
-**Resposta 200:** `RoutineSummary`. Modelo de outro autor → `404`.
+**Resposta 200:** `RoutineSummary`. Modelo de outro autor → `404`. Template `isSystem` → `403 FORBIDDEN`.
 
 #### `DELETE /routine-templates/{id}` — Bearer + `PERSONAL`
 
 Exclui fisicamente o `TEMPLATE` do autor. Planos `ASSIGNED` já aplicados a alunos **não** são alterados (são clones independentes).
 
-**Resposta 200:** `{ "deleted": true, "id": "<uuid>" }`. Modelo de outro autor → `404`.
+**Resposta 200:** `{ "deleted": true, "id": "<uuid>" }`. Modelo de outro autor → `404`. Template `isSystem` → `403 FORBIDDEN`.
 
 #### `POST /routine-templates/{id}/apply` — Bearer + `PERSONAL`
 
@@ -1702,7 +1751,17 @@ Exclui fisicamente o `TEMPLATE` do autor. Planos `ASSIGNED` já aplicados a alun
 { "traineeId": "uuid", "name": "opcional" }
 ```
 
-Cria rotina `ASSIGNED` `DRAFT` a partir do template (exige vínculo ativo).
+Cria rotina `ASSIGNED` `DRAFT` a partir do template (exige vínculo ativo). Aceita templates do autor, do studio e **sistema** (`isSystem`).
+
+**Resposta 201:** `RoutineDetail` (clone independente; `isSystem=false`).
+
+#### `POST /routines/{routineId}/workouts/{workoutId}/duplicate` — Bearer (somente autor)
+
+```json
+{ "name": "Treino B" }
+```
+
+Clona o treino para o **final** do mesmo plano (`position = max+1`). Nome opcional; padrão `"<nome> (cópia)"`. Incrementa `revision`. Não altera sessões finalizadas. Template `isSystem` → `403`.
 
 **Resposta 201:** `RoutineDetail`.
 
@@ -1892,6 +1951,12 @@ Todos os campos são opcionais; ao menos um deve ser enviado. `finishedAt >= sta
 **Resposta 200:** `WorkoutSessionView` (com `editedAt` atualizado).
 
 Erros: `404 NOT_FOUND`, `400/409 VALIDATION_ERROR` (payload inválido ou fora da janela de edição).
+
+#### `GET /students/{id}/timeline` — Bearer + `PERSONAL`
+
+Linha do tempo unificada da ficha. Query: `periodDays=30|90|180` (padrão `90`), `limit`, `cursor`.
+
+**Resposta 200:** `{ periodDays, items, nextCursor }` onde cada item é `WORKOUT_SESSION` (ordenado por `finishedAt`) ou `PLAN_ACTIVATED` (rotina `ASSIGNED` `ACTIVE` do autor com `updatedAt` na janela). Sem vínculo → `404`.
 
 #### `GET /students/{id}/workout-sessions` — Bearer + `PERSONAL`
 

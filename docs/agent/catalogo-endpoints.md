@@ -57,8 +57,10 @@ Com `AUTH_DISABLED=true`, papéis não bloqueiam; use `X-Dev-User-Id` para ident
 | Método | Path | Papel | Descrição |
 |---|---|---|---|
 | GET | `/me/trainers` | T | Personais do aluno (+ `avatar`) |
+| GET | `/me/portfolio` | P | Saúde da carteira + alertas (parado 7d / sem plano) |
 | GET | `/students` | P | Alunos + convites + `avatar` + lastWorkoutAt |
 | GET | `/students/:id` | P | Detalhe do aluno vinculado (+ `avatar`) |
+| GET | `/students/:id/timeline` | P | Timeline unificada (sessões + planos) |
 | POST | `/invitations` | P | Cria convite (token 1×) |
 | POST | `/invitations/accept` | T | Aceita convite |
 | POST | `/invitations/:id/resend` | P | Reenvia e-mail do convite |
@@ -94,7 +96,7 @@ Body: `{ workoutId, completedOn (YYYY-MM-DD), notes? }` — idempotente por alun
 | Método | Path | Papel | Descrição |
 |---|---|---|---|
 | GET | `/muscles` | any | Catálogo de músculos |
-| GET | `/exercises` | any | Busca (q, category, exerciseType, muscle, scope) |
+| GET | `/exercises` | any | Busca (q, category, exerciseType, muscle, scope, hasMedia) |
 | POST | `/exercises` | any | Cria exercício privado |
 | PATCH | `/exercises/:id` | any | Atualiza (dono) |
 
@@ -123,8 +125,9 @@ Body: `{ workoutId, completedOn (YYYY-MM-DD), notes? }` — idempotente por alun
 | PUT | `/routines/:id` | autor | Upsert + `baseRevision` |
 | POST | `/routines/:id/activate` | autor | DRAFT → ACTIVE |
 | POST | `/routines/:id/copy` | autor | Cópia / template |
-| GET | `/me/routine-templates` | any | Lista templates do autor |
-| POST | `/routine-templates/:id/apply` | P | Aplica template a aluno |
+| GET | `/me/routine-templates` | P | Lista templates (scope=all\|system\|mine\|studio) |
+| POST | `/routine-templates/:id/apply` | P | Aplica template a aluno (incl. isSystem) |
+| POST | `/routines/:routineId/workouts/:workoutId/duplicate` | autor | Duplica treino no mesmo plano |
 
 Workout no body: `modality` `STRENGTH`\|`RUNNING`; RUNNING exige `runType` + `segments`.
 

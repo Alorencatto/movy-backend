@@ -442,10 +442,15 @@ export interface ExerciseMediaView {
   attribution: string | null;
 }
 
+export type ExerciseOrigin = 'SYSTEM' | 'PERSONAL' | 'STUDIO';
+
 export interface ExerciseView {
   id: UUID;
   ownerId: UUID | null;
+  studioId?: UUID | null;
   isGlobal: boolean;
+  /** Catalog origin: SYSTEM (Movy), PERSONAL (owned), STUDIO (unit library). */
+  origin: ExerciseOrigin;
   name: string;
   instructions: string | null;
   category: string;
@@ -561,9 +566,12 @@ export interface RoutineSummary {
   id: UUID;
   authorId: UUID;
   traineeId: UUID;
+  studioId?: UUID | null;
   name: string;
   status: RoutineStatus;
   kind: RoutineKind;
+  /** Movy curated catalog; read-only (apply/copy only). */
+  isSystem: boolean;
   revision: number;
   createdAt: ISODateString;
   updatedAt: ISODateString;
@@ -571,6 +579,56 @@ export interface RoutineSummary {
   workoutCount: number;
   /** Soma das estimatedDurationMinutes de cada treino (servidor). */
   estimatedDurationMinutes: number;
+}
+
+export type PortfolioAlertKind = 'INACTIVE' | 'NO_ACTIVE_PLAN';
+
+export interface PortfolioAlert {
+  studentId: UUID;
+  name: string;
+  whatsapp: string | null;
+  kind: PortfolioAlertKind;
+  lastWorkoutAt: ISODateString | null;
+  daysSinceLastWorkout: number | null;
+}
+
+export interface PortfolioResponse {
+  inactivityDaysThreshold: number;
+  totals: {
+    active: number;
+    stalled: number;
+    withoutActivePlan: number;
+    adherence7dPercent: number | null;
+    adherence30dPercent: number | null;
+  };
+  alerts: PortfolioAlert[];
+}
+
+export type StudentTimelineItemType = 'WORKOUT_SESSION' | 'PLAN_ACTIVATED';
+
+export type StudentTimelineItem =
+  | {
+      type: 'WORKOUT_SESSION';
+      id: UUID;
+      occurredAt: ISODateString;
+      modality: string;
+      workoutName: string;
+      feedback: string | null;
+      effortRating: number | null;
+      startedAt: ISODateString;
+      finishedAt: ISODateString;
+    }
+  | {
+      type: 'PLAN_ACTIVATED';
+      id: UUID;
+      occurredAt: ISODateString;
+      routineId: UUID;
+      routineName: string;
+      revision: number;
+    };
+
+export interface StudentTimelineResponse extends PaginatedResponse<StudentTimelineItem> {
+  periodDays: 30 | 90 | 180;
 }
 
 export interface PlannedSetView {
@@ -634,9 +692,12 @@ export interface RoutineDetail {
   id: UUID;
   authorId: UUID;
   traineeId: UUID;
+  studioId?: UUID | null;
   name: string;
   status: RoutineStatus;
   kind: RoutineKind;
+  /** Movy curated catalog; read-only (apply/copy only). */
+  isSystem: boolean;
   revision: number;
   createdAt: ISODateString;
   updatedAt: ISODateString;

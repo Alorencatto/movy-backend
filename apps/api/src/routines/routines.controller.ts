@@ -19,6 +19,7 @@ import {
   ApplyRoutineTemplateDto,
   CopyRoutineDto,
   CreateRoutineDto,
+  DuplicateWorkoutDto,
   RenameRoutineTemplateDto,
   ReplaceRoutineDto,
   ListRoutinesQueryDto,
@@ -53,7 +54,10 @@ export class RoutinesController {
 
   @Get('me/routine-templates')
   @Roles(UserRole.PERSONAL)
-  @ApiOperation({ summary: 'List TEMPLATE routines owned by the authenticated personal' })
+  @ApiOperation({
+    summary: 'List TEMPLATE routines (Movy system, own, and studio libraries)',
+    description: 'Use scope=system|mine|studio|all to filter. System templates are read-only.',
+  })
   listTemplates(@CurrentUser() user: AuthUser, @Query() query: ListRoutinesQueryDto) {
     return this.routinesService.listTemplates(user.id, query);
   }
@@ -152,6 +156,22 @@ export class RoutinesController {
     @Body() dto: CopyRoutineDto,
   ) {
     return this.routinesService.copyRoutine(user.id, id, dto);
+  }
+
+  @Post('routines/:routineId/workouts/:workoutId/duplicate')
+  @ApiOperation({
+    summary: 'Duplicate a workout inside the same routine (append at the end)',
+  })
+  @ApiResponse({ status: 201, description: 'Routine updated with cloned workout; revision incremented' })
+  @ApiResponse({ status: 403, description: 'System template cannot be edited' })
+  @ApiResponse({ status: 404, description: 'Routine or workout not found' })
+  duplicateWorkout(
+    @CurrentUser() user: AuthUser,
+    @Param('routineId', new ParseUUIDPipe()) routineId: string,
+    @Param('workoutId', new ParseUUIDPipe()) workoutId: string,
+    @Body() dto: DuplicateWorkoutDto,
+  ) {
+    return this.routinesService.duplicateWorkout(user.id, routineId, workoutId, dto);
   }
 
   @Post('routines/:id/activate')

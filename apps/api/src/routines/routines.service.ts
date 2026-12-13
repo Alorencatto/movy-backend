@@ -136,6 +136,7 @@ const ROUTINE_SUMMARY_SELECT = {
   name: true,
   status: true,
   kind: true,
+  isSystem: true,
   revision: true,
   createdAt: true,
   updatedAt: true,
@@ -245,27 +246,54 @@ export class RoutinesService {
     const limit = query.limit ?? 20;
     const decoded = query.cursor ? decodeCursor<RoutineCursor>(query.cursor) : null;
     const studioIds = await this.listMemberStudioIds(authorId);
+    const scope = query.scope ?? 'all';
+
+    if (scope === 'studio' && query.studioId && !studioIds.includes(query.studioId)) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Studio not found.');
+    }
+
+    const ownershipFilter: Prisma.RoutineWhereInput = (() => {
+      if (scope === 'system') {
+        return { isSystem: true };
+      }
+      if (scope === 'mine') {
+        return { authorId, studioId: null, isSystem: false };
+      }
+      if (scope === 'studio') {
+        if (query.studioId) {
+          return { studioId: query.studioId, isSystem: false };
+        }
+        if (studioIds.length === 0) {
+          return { id: { in: [] } };
+        }
+        return { studioId: { in: studioIds }, isSystem: false };
+      }
+      return {
+        OR: [
+          { isSystem: true },
+          { authorId, studioId: null, isSystem: false },
+          ...(studioIds.length > 0 ? [{ studioId: { in: studioIds }, isSystem: false }] : []),
+        ],
+      };
+    })();
 
     const rows = await this.prisma.routine.findMany({
       where: {
         kind: 'TEMPLATE',
         status: query.status,
-        OR: [
-          { authorId, studioId: null },
-          ...(studioIds.length > 0 ? [{ studioId: { in: studioIds } }] : []),
-        ],
-        ...(decoded
-          ? {
-              AND: [
+        AND: [
+          ownershipFilter,
+          ...(decoded
+            ? [
                 {
                   OR: [
                     { createdAt: { lt: new Date(decoded.createdAt) } },
                     { createdAt: new Date(decoded.createdAt), id: { lt: decoded.id } },
                   ],
                 },
-              ],
-            }
-          : {}),
+              ]
+            : []),
+        ],
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
@@ -323,6 +351,7 @@ export class RoutinesService {
 
     if (routine.kind === 'TEMPLATE') {
       const canReadTemplate =
+        routine.isSystem ||
         routine.authorId === requesterId ||
         (routine.studioId != null && (await this.isStudioMember(requesterId, routine.studioId)));
       if (!canReadTemplate) {
@@ -416,10 +445,20 @@ export class RoutinesService {
 
   async renameTemplate(authorId: string, templateId: string, dto: RenameRoutineTemplateDto) {
     const template = await this.prisma.routine.findFirst({
-      where: { id: templateId, authorId, kind: 'TEMPLATE' },
-      select: { id: true },
+      where: { id: templateId, kind: 'TEMPLATE' },
+      select: { id: true, authorId: true, isSystem: true },
     });
     if (!template) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Routine not found.');
+    }
+    if (template.isSystem) {
+      throw new AppException(
+        HttpStatus.FORBIDDEN,
+        ErrorCode.FORBIDDEN,
+        'System templates cannot be renamed.',
+      );
+    }
+    if (template.authorId !== authorId) {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Routine not found.');
     }
 
@@ -437,15 +476,82 @@ export class RoutinesService {
    */
   async deleteTemplate(authorId: string, templateId: string) {
     const template = await this.prisma.routine.findFirst({
-      where: { id: templateId, authorId, kind: 'TEMPLATE' },
-      select: { id: true },
+      where: { id: templateId, kind: 'TEMPLATE' },
+      select: { id: true, authorId: true, isSystem: true },
     });
     if (!template) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Routine not found.');
+    }
+    if (template.isSystem) {
+      throw new AppException(
+        HttpStatus.FORBIDDEN,
+        ErrorCode.FORBIDDEN,
+        'System templates cannot be deleted.',
+      );
+    }
+    if (template.authorId !== authorId) {
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Routine not found.');
     }
 
     await this.prisma.routine.delete({ where: { id: template.id } });
     return { deleted: true, id: template.id };
+  }
+
+  /**
+   * Clones one workout to the end of the same routine. Does not touch finished sessions.
+   */
+  async duplicateWorkout(
+    authorId: string,
+    routineId: string,
+    workoutId: string,
+    dto: { name?: string },
+  ) {
+    const routine = await this.prisma.routine.findUnique({
+      where: { id: routineId },
+      select: { id: true, authorId: true, kind: true, isSystem: true, revision: true },
+    });
+    if (!routine || routine.authorId !== authorId) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Routine not found.');
+    }
+    if (routine.isSystem) {
+      throw new AppException(
+        HttpStatus.FORBIDDEN,
+        ErrorCode.FORBIDDEN,
+        'System templates cannot be edited. Apply or copy them first.',
+      );
+    }
+
+    const source = await this.prisma.routine.findUnique({
+      where: { id: routineId },
+      include: ROUTINE_DETAIL_INCLUDE,
+    });
+    const workout = source?.workouts.find((w) => w.id === workoutId);
+    if (!workout) {
+      throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Workout not found.');
+    }
+
+    const maxPosition = Math.max(0, ...(source?.workouts.map((w) => w.position) ?? [0]));
+    const cloneName = dto.name?.trim() || `${workout.name} (cópia)`;
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await this.cloneWorkoutsGraph(tx, routineId, [
+        {
+          ...workout,
+          name: cloneName,
+          position: maxPosition + 1,
+          scheduledDate: null,
+          scheduledWeekday: null,
+        },
+      ]);
+
+      return tx.routine.update({
+        where: { id: routineId },
+        data: { revision: { increment: 1 } },
+        include: ROUTINE_DETAIL_INCLUDE,
+      });
+    });
+
+    return this.serializeRoutine(updated);
   }
 
   async applyTemplate(authorId: string, templateId: string, dto: ApplyRoutineTemplateDto) {
@@ -491,6 +597,7 @@ export class RoutinesService {
         authorId: true,
         traineeId: true,
         kind: true,
+        isSystem: true,
         workouts: {
           select: {
             id: true,
@@ -541,6 +648,14 @@ export class RoutinesService {
         );
       }
       throw new AppException(HttpStatus.NOT_FOUND, ErrorCode.NOT_FOUND, 'Routine not found.');
+    }
+
+    if (existing.isSystem) {
+      throw new AppException(
+        HttpStatus.FORBIDDEN,
+        ErrorCode.FORBIDDEN,
+        'System templates cannot be edited. Apply or copy them first.',
+      );
     }
 
     if (existing.kind === 'ASSIGNED' && existing.traineeId !== existing.authorId) {
@@ -732,6 +847,10 @@ export class RoutinesService {
     }
 
     if (routine.authorId === authorId) {
+      return routine;
+    }
+
+    if (routine.kind === 'TEMPLATE' && routine.isSystem) {
       return routine;
     }
 
@@ -1640,6 +1759,7 @@ export class RoutinesService {
       name: routine.name,
       status: routine.status,
       kind: routine.kind,
+      isSystem: routine.isSystem,
       revision: routine.revision,
       createdAt: routine.createdAt.toISOString(),
       updatedAt: routine.updatedAt.toISOString(),
@@ -1695,6 +1815,7 @@ export class RoutinesService {
       name: routine.name,
       status: routine.status,
       kind: routine.kind,
+      isSystem: routine.isSystem,
       revision: routine.revision,
       createdAt: routine.createdAt.toISOString(),
       updatedAt: routine.updatedAt.toISOString(),
