@@ -266,6 +266,30 @@ paths:
       summary: "Reset password with a single-use token and revoke all active refresh sessions"
       tags:
         - Auth
+  /v1/auth/password/change:
+    post:
+      operationId: AuthController_changePassword
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordDto"
+      responses:
+        200:
+          description: Password changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangePasswordResponseDto"
+        400:
+          description: CURRENT_PASSWORD_INVALID or validation error
+      security:
+        - bearer: []
+      summary: Change password while authenticated; revokes all refresh sessions
+      tags:
+        - Auth
   /v1/me:
     get:
       operationId: UsersController_getMe
@@ -280,6 +304,25 @@ paths:
       security:
         - bearer: []
       summary: Get authenticated user profile and roles
+      tags:
+        - Users
+    patch:
+      operationId: UsersController_updateMe
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMeDto"
+      responses:
+        200:
+          description: Updated user profile
+        400:
+          description: Validation error
+      security:
+        - bearer: []
+      summary: "Update authenticated user profile (name, timezone, cref)"
       tags:
         - Users
     delete:
@@ -560,6 +603,19 @@ paths:
       summary: List active trainers linked to the authenticated student
       tags:
         - Relationships
+  /v1/me/portfolio:
+    get:
+      description: "stalled = active students with no finished session in the last 7 days (or never). Uses finishedAt, not sync time."
+      operationId: RelationshipsController_getPortfolio
+      parameters: []
+      responses:
+        200:
+          description: Portfolio totals and prioritized alerts
+      security:
+        - bearer: []
+      summary: Portfolio health for the home screen (counters + actionable alerts)
+      tags:
+        - Relationships
   /v1/students:
     get:
       operationId: RelationshipsController_listStudents
@@ -794,6 +850,260 @@ paths:
       summary: "End trainer-student link (trainer or student)"
       tags:
         - Relationships
+  /v1/studios:
+    post:
+      operationId: StudiosController_create
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateStudioDto"
+      responses:
+        201:
+          description: Studio created
+      security:
+        - bearer: []
+      summary: Create a studio and become OWNER
+      tags:
+        - Studios
+  /v1/studios/me:
+    get:
+      operationId: StudiosController_listMine
+      parameters: []
+      responses:
+        200:
+          description: Studios membership list
+      security:
+        - bearer: []
+      summary: List studios for the authenticated user
+      tags:
+        - Studios
+  /v1/studios/{id}:
+    patch:
+      operationId: StudiosController_update
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateStudioDto"
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: Update studio name/status (OWNER/ADMIN)
+      tags:
+        - Studios
+  /v1/studios/{id}/members:
+    get:
+      operationId: StudiosController_listMembers
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: List studio members
+      tags:
+        - Studios
+    post:
+      operationId: StudiosController_addMember
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddStudioMemberDto"
+      responses:
+        201:
+          description: ''
+      security:
+        - bearer: []
+      summary: Add a coach/admin to the studio (OWNER/ADMIN)
+      tags:
+        - Studios
+  /v1/studios/{id}/members/{userId}:
+    patch:
+      operationId: StudiosController_updateMember
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: userId
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateStudioMemberDto"
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: Update or remove a studio membership (OWNER/ADMIN)
+      tags:
+        - Studios
+  /v1/studios/{id}/students/invitations:
+    post:
+      operationId: StudiosController_inviteStudent
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateStudioStudentInvitationDto"
+      responses:
+        201:
+          description: ''
+      security:
+        - bearer: []
+      summary: Invite a student to the studio
+      tags:
+        - Studios
+  /v1/studios/{id}/students:
+    get:
+      operationId: StudiosController_listStudents
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: cursor
+          required: false
+          in: query
+          description: Opaque pagination cursor
+          schema:
+            type: string
+        - name: status
+          required: false
+          in: query
+          schema:
+            default: ACTIVE
+            type: string
+            enum:
+              - ACTIVE
+              - INACTIVE
+              - ENDED
+              - ALL
+        - name: coachId
+          required: false
+          in: query
+          description: Filter by primary coach (OWNER/ADMIN only)
+          schema:
+            format: uuid
+            type: string
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: List studio students (COACH sees only own)
+      tags:
+        - Studios
+  /v1/studios/{id}/students/{studentId}:
+    patch:
+      operationId: StudiosController_updateStudent
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: studentId
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateStudioStudentDto"
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: Update primary coach or status (OWNER/ADMIN)
+      tags:
+        - Studios
+  /v1/studios/{id}/migrate-my-students:
+    post:
+      operationId: StudiosController_migrateMyStudents
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        201:
+          description: ''
+      security:
+        - bearer: []
+      summary: Migrate OWNER active links into StudioStudent (idempotent)
+      tags:
+        - Studios
+  /v1/studios/{id}/dashboard:
+    get:
+      operationId: StudiosController_dashboard
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+      security:
+        - bearer: []
+      summary: Studio dashboard aggregates
+      tags:
+        - Studios
   /v1/me/calendar:
     get:
       operationId: CalendarController_getCalendar
@@ -1096,6 +1406,20 @@ paths:
               - all
               - global
               - mine
+              - studio
+        - name: studioId
+          required: false
+          in: query
+          description: Filter studio library; required when scope=studio
+          schema:
+            format: uuid
+            type: string
+        - name: hasMedia
+          required: false
+          in: query
+          description: "When true, only exercises with ACTIVE exercise media or a videoUrl. When false, only without both."
+          schema:
+            type: boolean
       responses:
         200:
           description: Paginated exercises list
@@ -1187,6 +1511,25 @@ paths:
               - DRAFT
               - ACTIVE
               - ARCHIVED
+        - name: scope
+          required: false
+          in: query
+          description: "Template list only: system=Movy curated, mine=own personal templates, studio=unit libraries, all=union"
+          schema:
+            default: all
+            type: string
+            enum:
+              - all
+              - system
+              - mine
+              - studio
+        - name: studioId
+          required: false
+          in: query
+          description: "When scope=studio, filter a single studio library (must be a membership)"
+          schema:
+            format: uuid
+            type: string
       responses:
         200:
           description: ''
@@ -1243,6 +1586,25 @@ paths:
               - DRAFT
               - ACTIVE
               - ARCHIVED
+        - name: scope
+          required: false
+          in: query
+          description: "Template list only: system=Movy curated, mine=own personal templates, studio=unit libraries, all=union"
+          schema:
+            default: all
+            type: string
+            enum:
+              - all
+              - system
+              - mine
+              - studio
+        - name: studioId
+          required: false
+          in: query
+          description: "When scope=studio, filter a single studio library (must be a membership)"
+          schema:
+            format: uuid
+            type: string
       responses:
         200:
           description: ''
@@ -1253,6 +1615,7 @@ paths:
         - Routines
   /v1/me/routine-templates:
     get:
+      description: "Use scope=system|mine|studio|all to filter. System templates are read-only."
       operationId: RoutinesController_listTemplates
       parameters:
         - name: limit
@@ -1278,12 +1641,31 @@ paths:
               - DRAFT
               - ACTIVE
               - ARCHIVED
+        - name: scope
+          required: false
+          in: query
+          description: "Template list only: system=Movy curated, mine=own personal templates, studio=unit libraries, all=union"
+          schema:
+            default: all
+            type: string
+            enum:
+              - all
+              - system
+              - mine
+              - studio
+        - name: studioId
+          required: false
+          in: query
+          description: "When scope=studio, filter a single studio library (must be a membership)"
+          schema:
+            format: uuid
+            type: string
       responses:
         200:
           description: ''
       security:
         - bearer: []
-      summary: List TEMPLATE routines owned by the authenticated personal
+      summary: "List TEMPLATE routines (Movy system, own, and studio libraries)"
       tags:
         - Routines
   /v1/routine-templates/{id}/apply:
@@ -1311,6 +1693,50 @@ paths:
       security:
         - bearer: []
       summary: Apply a TEMPLATE routine to an actively linked student as DRAFT
+      tags:
+        - Routines
+  /v1/routine-templates/{id}:
+    patch:
+      operationId: RoutinesController_renameTemplate
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenameRoutineTemplateDto"
+      responses:
+        200:
+          description: Template renamed
+        404:
+          description: Template not found or owned by another author
+      security:
+        - bearer: []
+      summary: Rename a TEMPLATE owned by the authenticated personal (name only)
+      tags:
+        - Routines
+    delete:
+      description: "Hard-deletes the template only. Assigned student plans previously applied from it are untouched."
+      operationId: RoutinesController_deleteTemplate
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+      responses:
+        200:
+          description: Template deleted
+        404:
+          description: Template not found or owned by another author
+      security:
+        - bearer: []
+      summary: Delete a TEMPLATE owned by the authenticated personal
       tags:
         - Routines
   /v1/students/{id}/routines:
@@ -1345,6 +1771,25 @@ paths:
               - DRAFT
               - ACTIVE
               - ARCHIVED
+        - name: scope
+          required: false
+          in: query
+          description: "Template list only: system=Movy curated, mine=own personal templates, studio=unit libraries, all=union"
+          schema:
+            default: all
+            type: string
+            enum:
+              - all
+              - system
+              - mine
+              - studio
+        - name: studioId
+          required: false
+          in: query
+          description: "When scope=studio, filter a single studio library (must be a membership)"
+          schema:
+            format: uuid
+            type: string
       responses:
         200:
           description: ''
@@ -1453,6 +1898,38 @@ paths:
       security:
         - bearer: []
       summary: "Copy a routine (duplicate, copy to student, or save as TEMPLATE)"
+      tags:
+        - Routines
+  /v1/routines/{routineId}/workouts/{workoutId}/duplicate:
+    post:
+      operationId: RoutinesController_duplicateWorkout
+      parameters:
+        - name: routineId
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: workoutId
+          required: true
+          in: path
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DuplicateWorkoutDto"
+      responses:
+        201:
+          description: Routine updated with cloned workout; revision incremented
+        403:
+          description: System template cannot be edited
+        404:
+          description: Routine or workout not found
+      security:
+        - bearer: []
+      summary: Duplicate a workout inside the same routine (append at the end)
       tags:
         - Routines
   /v1/routines/{id}/activate:
@@ -1583,6 +2060,8 @@ paths:
                 required:
                   - id
                   - effortRating
+                  - source
+                  - personalReply
                 properties:
                   id:
                     type: string
@@ -1592,6 +2071,25 @@ paths:
                     minimum: 1
                     maximum: 10
                     nullable: true
+                  source:
+                    type: string
+                    enum:
+                      - PHONE
+                      - APPLE_WATCH
+                      - WEAR_OS
+                      - LIVE_CLASS
+                  personalReply:
+                    type: object
+                    nullable: true
+                    properties:
+                      body:
+                        type: string
+                      senderId:
+                        type: string
+                        format: uuid
+                      createdAt:
+                        type: string
+                        format: "date-time"
                 additionalProperties: true
         201:
           description: Session recorded
@@ -1602,6 +2100,8 @@ paths:
                 required:
                   - id
                   - effortRating
+                  - source
+                  - personalReply
                 properties:
                   id:
                     type: string
@@ -1611,6 +2111,25 @@ paths:
                     minimum: 1
                     maximum: 10
                     nullable: true
+                  source:
+                    type: string
+                    enum:
+                      - PHONE
+                      - APPLE_WATCH
+                      - WEAR_OS
+                      - LIVE_CLASS
+                  personalReply:
+                    type: object
+                    nullable: true
+                    properties:
+                      body:
+                        type: string
+                      senderId:
+                        type: string
+                        format: uuid
+                      createdAt:
+                        type: string
+                        format: "date-time"
                 additionalProperties: true
         403:
           description: "Trainer-student link revoked while offline"
@@ -1658,6 +2177,8 @@ paths:
                       required:
                         - id
                         - effortRating
+                        - source
+                        - personalReply
                       properties:
                         id:
                           type: string
@@ -1667,6 +2188,25 @@ paths:
                           minimum: 1
                           maximum: 10
                           nullable: true
+                        source:
+                          type: string
+                          enum:
+                            - PHONE
+                            - APPLE_WATCH
+                            - WEAR_OS
+                            - LIVE_CLASS
+                        personalReply:
+                          type: object
+                          nullable: true
+                          properties:
+                            body:
+                              type: string
+                            senderId:
+                              type: string
+                              format: uuid
+                            createdAt:
+                              type: string
+                              format: "date-time"
                       additionalProperties: true
                   nextCursor:
                     type: string
@@ -1674,6 +2214,37 @@ paths:
       security:
         - bearer: []
       summary: List own recorded workout sessions
+      tags:
+        - Workout Sessions
+  /v1/me/workout-sessions/summary:
+    get:
+      operationId: WorkoutSessionsController_getOwnSessionsSummary
+      parameters: []
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - strength
+                  - running
+                  - since
+                properties:
+                  strength:
+                    type: integer
+                    minimum: 0
+                  running:
+                    type: integer
+                    minimum: 0
+                  since:
+                    type: string
+                    format: "date-time"
+                    nullable: true
+      security:
+        - bearer: []
+      summary: Counts of completed strength and running sessions
       tags:
         - Workout Sessions
   /v1/me/workout-sessions/{id}:
@@ -1695,6 +2266,8 @@ paths:
                 required:
                   - id
                   - effortRating
+                  - source
+                  - personalReply
                 properties:
                   id:
                     type: string
@@ -1704,6 +2277,25 @@ paths:
                     minimum: 1
                     maximum: 10
                     nullable: true
+                  source:
+                    type: string
+                    enum:
+                      - PHONE
+                      - APPLE_WATCH
+                      - WEAR_OS
+                      - LIVE_CLASS
+                  personalReply:
+                    type: object
+                    nullable: true
+                    properties:
+                      body:
+                        type: string
+                      senderId:
+                        type: string
+                        format: uuid
+                      createdAt:
+                        type: string
+                        format: "date-time"
                 additionalProperties: true
       security:
         - bearer: []
@@ -1734,6 +2326,8 @@ paths:
                 required:
                   - id
                   - effortRating
+                  - source
+                  - personalReply
                 properties:
                   id:
                     type: string
@@ -1743,6 +2337,25 @@ paths:
                     minimum: 1
                     maximum: 10
                     nullable: true
+                  source:
+                    type: string
+                    enum:
+                      - PHONE
+                      - APPLE_WATCH
+                      - WEAR_OS
+                      - LIVE_CLASS
+                  personalReply:
+                    type: object
+                    nullable: true
+                    properties:
+                      body:
+                        type: string
+                      senderId:
+                        type: string
+                        format: uuid
+                      createdAt:
+                        type: string
+                        format: "date-time"
                 additionalProperties: true
         409:
           description: Edit window expired
@@ -1792,6 +2405,8 @@ paths:
                       required:
                         - id
                         - effortRating
+                        - source
+                        - personalReply
                       properties:
                         id:
                           type: string
@@ -1801,6 +2416,25 @@ paths:
                           minimum: 1
                           maximum: 10
                           nullable: true
+                        source:
+                          type: string
+                          enum:
+                            - PHONE
+                            - APPLE_WATCH
+                            - WEAR_OS
+                            - LIVE_CLASS
+                        personalReply:
+                          type: object
+                          nullable: true
+                          properties:
+                            body:
+                              type: string
+                            senderId:
+                              type: string
+                              format: uuid
+                            createdAt:
+                              type: string
+                              format: "date-time"
                       additionalProperties: true
                   nextCursor:
                     type: string
@@ -1930,6 +2564,50 @@ paths:
       summary: Get load evolution for a linked student exercise
       tags:
         - History
+  /v1/students/{id}/timeline:
+    get:
+      description: "Uses session finishedAt for ordering. periodDays: 30 | 90 | 180."
+      operationId: HistoryController_getStudentTimeline
+      parameters:
+        - name: id
+          required: true
+          in: path
+          schema:
+            type: string
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: cursor
+          required: false
+          in: query
+          description: Opaque pagination cursor
+          schema:
+            type: string
+        - name: periodDays
+          required: false
+          in: query
+          schema:
+            default: 90
+            type: number
+            enum:
+              - 30
+              - 90
+              - 180
+      responses:
+        200:
+          description: Paginated timeline items
+        404:
+          description: Student link not found
+      security:
+        - bearer: []
+      summary: Unified student timeline (sessions + plan activations)
+      tags:
+        - History
   /v1/me/run-sessions:
     post:
       operationId: RunsController_submit
@@ -1950,6 +2628,8 @@ paths:
                 required:
                   - id
                   - effortRating
+                  - source
+                  - personalReply
                 properties:
                   id:
                     type: string
@@ -1959,6 +2639,25 @@ paths:
                     minimum: 1
                     maximum: 10
                     nullable: true
+                  source:
+                    type: string
+                    enum:
+                      - PHONE
+                      - APPLE_WATCH
+                      - WEAR_OS
+                      - LIVE_CLASS
+                  personalReply:
+                    type: object
+                    nullable: true
+                    properties:
+                      body:
+                        type: string
+                      senderId:
+                        type: string
+                        format: uuid
+                      createdAt:
+                        type: string
+                        format: "date-time"
                 additionalProperties: true
         201:
           description: ''
@@ -1969,6 +2668,8 @@ paths:
                 required:
                   - id
                   - effortRating
+                  - source
+                  - personalReply
                 properties:
                   id:
                     type: string
@@ -1978,10 +2679,127 @@ paths:
                     minimum: 1
                     maximum: 10
                     nullable: true
+                  source:
+                    type: string
+                    enum:
+                      - PHONE
+                      - APPLE_WATCH
+                      - WEAR_OS
+                      - LIVE_CLASS
+                  personalReply:
+                    type: object
+                    nullable: true
+                    properties:
+                      body:
+                        type: string
+                      senderId:
+                        type: string
+                        format: uuid
+                      createdAt:
+                        type: string
+                        format: "date-time"
                 additionalProperties: true
       security:
         - bearer: []
       summary: Submit a completed run session (APP or MANUAL)
+      tags:
+        - Run Sessions
+    get:
+      operationId: RunsController_listOwn
+      parameters:
+        - name: limit
+          required: false
+          in: query
+          schema:
+            minimum: 1
+            maximum: 100
+            default: 20
+            type: number
+        - name: cursor
+          required: false
+          in: query
+          description: Opaque pagination cursor
+          schema:
+            type: string
+      responses:
+        200:
+          description: ''
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                  - nextCursor
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - id
+                        - traineeId
+                        - modality
+                        - finishedAt
+                        - executed
+                        - source
+                        - distanceMeters
+                        - movingSeconds
+                        - avgPaceSecPerKm
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                        traineeId:
+                          type: string
+                          format: uuid
+                        workoutId:
+                          type: string
+                          format: uuid
+                          nullable: true
+                        workoutNameSnapshot:
+                          type: string
+                        modality:
+                          type: string
+                          enum:
+                            - RUNNING
+                        startedAt:
+                          type: string
+                          format: "date-time"
+                        finishedAt:
+                          type: string
+                          format: "date-time"
+                        status:
+                          type: string
+                        effortRating:
+                          type: integer
+                          nullable: true
+                        executed:
+                          type: boolean
+                          enum:
+                            - true
+                        source:
+                          type: string
+                          nullable: true
+                          enum:
+                            - APP
+                            - MANUAL
+                            - STRAVA
+                        distanceMeters:
+                          type: integer
+                          nullable: true
+                        movingSeconds:
+                          type: integer
+                          nullable: true
+                        avgPaceSecPerKm:
+                          type: integer
+                          nullable: true
+                  nextCursor:
+                    type: string
+                    nullable: true
+      security:
+        - bearer: []
+      summary: "List own run sessions (cursor-paginated, newest finishedAt first)"
       tags:
         - Run Sessions
   /v1/me/run-sessions/{id}:
@@ -2003,6 +2821,8 @@ paths:
                 required:
                   - id
                   - effortRating
+                  - source
+                  - personalReply
                 properties:
                   id:
                     type: string
@@ -2012,6 +2832,25 @@ paths:
                     minimum: 1
                     maximum: 10
                     nullable: true
+                  source:
+                    type: string
+                    enum:
+                      - PHONE
+                      - APPLE_WATCH
+                      - WEAR_OS
+                      - LIVE_CLASS
+                  personalReply:
+                    type: object
+                    nullable: true
+                    properties:
+                      body:
+                        type: string
+                      senderId:
+                        type: string
+                        format: uuid
+                      createdAt:
+                        type: string
+                        format: "date-time"
                 additionalProperties: true
       security:
         - bearer: []
@@ -2044,6 +2883,8 @@ paths:
                       required:
                         - id
                         - effortRating
+                        - source
+                        - personalReply
                       properties:
                         id:
                           type: string
@@ -2053,6 +2894,25 @@ paths:
                           minimum: 1
                           maximum: 10
                           nullable: true
+                        source:
+                          type: string
+                          enum:
+                            - PHONE
+                            - APPLE_WATCH
+                            - WEAR_OS
+                            - LIVE_CLASS
+                        personalReply:
+                          type: object
+                          nullable: true
+                          properties:
+                            body:
+                              type: string
+                            senderId:
+                              type: string
+                              format: uuid
+                            createdAt:
+                              type: string
+                              format: "date-time"
                       additionalProperties: true
       security:
         - bearer: []
@@ -2083,6 +2943,8 @@ paths:
                 required:
                   - id
                   - effortRating
+                  - source
+                  - personalReply
                 properties:
                   id:
                     type: string
@@ -2092,6 +2954,25 @@ paths:
                     minimum: 1
                     maximum: 10
                     nullable: true
+                  source:
+                    type: string
+                    enum:
+                      - PHONE
+                      - APPLE_WATCH
+                      - WEAR_OS
+                      - LIVE_CLASS
+                  personalReply:
+                    type: object
+                    nullable: true
+                    properties:
+                      body:
+                        type: string
+                      senderId:
+                        type: string
+                        format: uuid
+                      createdAt:
+                        type: string
+                        format: "date-time"
                 additionalProperties: true
       security:
         - bearer: []
@@ -3286,6 +4167,48 @@ components:
           example: true
       required:
         - reset
+    ChangePasswordDto:
+      type: object
+      properties:
+        currentPassword:
+          type: string
+          description: Current account password
+          example: "Str0ngP@ssw0rd!"
+          minLength: 1
+          maxLength: 128
+        newPassword:
+          type: string
+          example: "N3wStr0ngP@ss!"
+          minLength: 8
+          maxLength: 128
+      required:
+        - currentPassword
+        - newPassword
+    ChangePasswordResponseDto:
+      type: object
+      properties:
+        changed:
+          type: boolean
+          example: true
+      required:
+        - changed
+    UpdateMeDto:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+          example: Ana Personal
+        timezone:
+          type: string
+          example: America/Sao_Paulo
+          maxLength: 64
+        cref:
+          type: object
+          nullable: true
+          example: "123456-G/SP"
+          description: CREF do personal; envie null para limpar
     DeleteAccountDto:
       type: object
       properties:
@@ -3517,6 +4440,25 @@ components:
         createdAt:
           type: string
           format: "date-time"
+        name:
+          type: string
+          nullable: true
+          description: Guest name from invitation creation
+        goal:
+          type: string
+          enum:
+            - HYPERTROPHY
+            - WEIGHT_LOSS
+            - CONDITIONING
+            - RUNNING
+            - HEALTH
+            - OTHER
+          nullable: true
+        status:
+          type: string
+          enum:
+            - PENDING
+          description: Always PENDING in this listing
         inviteeEmail:
           type: string
           format: email
@@ -3536,6 +4478,9 @@ components:
         - id
         - expiresAt
         - createdAt
+        - name
+        - goal
+        - status
         - inviteeEmail
         - emailDeliveryStatus
         - lastEmailSentAt
@@ -3726,6 +4671,91 @@ components:
             - INACTIVE
       required:
         - status
+    CreateStudioDto:
+      type: object
+      properties:
+        name:
+          type: string
+          example: Studio Movy Centro
+          minLength: 2
+          maxLength: 150
+      required:
+        - name
+    UpdateStudioDto:
+      type: object
+      properties:
+        name:
+          type: string
+          example: Studio Movy Centro
+          minLength: 2
+          maxLength: 150
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - DISABLED
+    AddStudioMemberDto:
+      type: object
+      properties:
+        userId:
+          type: string
+          description: Existing user id to add as coach/admin
+          format: uuid
+        email:
+          type: string
+          description: Email of an existing PERSONAL account to add
+          example: "coach@example.com"
+        role:
+          type: string
+          enum:
+            - OWNER
+            - ADMIN
+            - COACH
+          default: COACH
+    UpdateStudioMemberDto:
+      type: object
+      properties:
+        role:
+          type: string
+          enum:
+            - OWNER
+            - ADMIN
+            - COACH
+        remove:
+          type: boolean
+          description: "When true, removes the membership"
+          example: true
+    CreateStudioStudentInvitationDto:
+      type: object
+      properties:
+        primaryCoachId:
+          type: string
+          format: uuid
+        name:
+          type: object
+          nullable: true
+          minLength: 1
+          maxLength: 150
+        email:
+          type: object
+          nullable: true
+          example: "aluno@example.com"
+        expiresInHours:
+          type: number
+          description: Invitation validity duration in hours (1 to 720)
+          minimum: 1
+          maximum: 720
+    UpdateStudioStudentDto:
+      type: object
+      properties:
+        primaryCoachId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - ACTIVE
+            - INACTIVE
     CreateInPersonClassDto:
       type: object
       properties:
@@ -3852,6 +4882,10 @@ components:
           type: array
           items:
             type: string
+        studioId:
+          type: string
+          format: uuid
+          description: "When set, exercise belongs to the studio library (requires membership)"
       required:
         - name
         - category
@@ -4104,6 +5138,16 @@ components:
           maxLength: 150
       required:
         - traineeId
+    RenameRoutineTemplateDto:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 150
+          example: Hipertrofia ABC
+      required:
+        - name
     ReplaceRoutineDto:
       type: object
       properties:
@@ -4136,6 +5180,17 @@ components:
           type: boolean
           description: "When true, creates a TEMPLATE owned by the author"
           default: false
+        studioId:
+          type: string
+          format: uuid
+          description: "When asTemplate=true, attach the template to a studio library"
+        name:
+          type: string
+          minLength: 2
+          maxLength: 150
+    DuplicateWorkoutDto:
+      type: object
+      properties:
         name:
           type: string
           minLength: 2
@@ -4295,6 +5350,15 @@ components:
           minimum: 0
           maximum: 5000
           nullable: true
+        source:
+          type: string
+          enum:
+            - PHONE
+            - APPLE_WATCH
+            - WEAR_OS
+            - LIVE_CLASS
+          default: PHONE
+          description: Where the session was recorded. Defaults to PHONE when omitted.
         exercises:
           type: array
           items:
@@ -4901,6 +5965,10 @@ components:
             - RECOVERY
             - CUSTOM
           nullable: true
+        estimatedDurationMinutes:
+          type: number
+          description: "Server-computed estimated duration in minutes from prescribed content (BUG-03)."
+          example: 42
         exercises:
           type: array
           items:
@@ -4913,6 +5981,7 @@ components:
         - name
         - position
         - modality
+        - estimatedDurationMinutes
         - exercises
         - segments
     PublicRoutineResponseDto:
@@ -5131,6 +6200,11 @@ components:
           type: string
           example: "Como foi o treino de hoje?"
           maxLength: 2000
+        workoutSessionId:
+          type: object
+          format: uuid
+          nullable: true
+          description: Links the message to a workout session of the student in this thread.
         attachments:
           maxItems: 4
           type: array

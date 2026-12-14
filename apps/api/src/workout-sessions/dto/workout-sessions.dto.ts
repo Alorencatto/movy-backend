@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { PlannedSetType } from '@prisma/client';
+import { PlannedSetType, WorkoutSessionSource } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
@@ -17,6 +17,8 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+
+export { WorkoutSessionSource };
 
 export class SubmitSessionSetDto {
   @ApiProperty({ format: 'uuid' })
@@ -162,6 +164,15 @@ export class SubmitWorkoutSessionDto {
   @Max(5000)
   calories?: number | null;
 
+  @ApiPropertyOptional({
+    enum: WorkoutSessionSource,
+    default: WorkoutSessionSource.PHONE,
+    description: 'Where the session was recorded. Defaults to PHONE when omitted.',
+  })
+  @IsOptional()
+  @IsEnum(WorkoutSessionSource)
+  source?: WorkoutSessionSource;
+
   @ApiProperty({ type: [SubmitSessionExerciseDto] })
   @IsArray()
   @ArrayMinSize(1)
@@ -226,12 +237,32 @@ export const effortRatingResponseProperty = {
 
 export const sessionWithEffortSchema = {
   type: 'object' as const,
-  required: ['id', 'effortRating'],
+  required: ['id', 'effortRating', 'source', 'personalReply'],
   properties: {
     id: { type: 'string' as const, format: 'uuid' },
     effortRating: effortRatingResponseProperty,
+    source: { type: 'string' as const, enum: Object.values(WorkoutSessionSource) },
+    personalReply: {
+      type: 'object' as const,
+      nullable: true,
+      properties: {
+        body: { type: 'string' as const },
+        senderId: { type: 'string' as const, format: 'uuid' },
+        createdAt: { type: 'string' as const, format: 'date-time' },
+      },
+    },
   },
   additionalProperties: true,
+};
+
+export const workoutSessionsSummarySchema = {
+  type: 'object' as const,
+  required: ['strength', 'running', 'since'],
+  properties: {
+    strength: { type: 'integer' as const, minimum: 0 },
+    running: { type: 'integer' as const, minimum: 0 },
+    since: { type: 'string' as const, format: 'date-time', nullable: true },
+  },
 };
 
 export const paginatedSessionsWithEffortSchema = {

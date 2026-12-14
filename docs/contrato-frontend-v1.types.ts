@@ -934,6 +934,14 @@ export interface SubmitSessionExerciseRequest {
   sets: SubmitSessionSetRequest[];
 }
 
+export type WorkoutSessionSource = 'PHONE' | 'APPLE_WATCH' | 'WEAR_OS' | 'LIVE_CLASS';
+
+export interface WorkoutSessionPersonalReply {
+  body: string;
+  senderId: UUID;
+  createdAt: ISODateString;
+}
+
 export interface SubmitWorkoutSessionRequest {
   /** UUID v4 gerado no cliente; chave de idempotência. */
   id: UUID;
@@ -952,6 +960,8 @@ export interface SubmitWorkoutSessionRequest {
   maxHeartRate?: number | null;
   /** Inteiro 0–5000, ou null. */
   calories?: number | null;
+  /** Onde a sessão foi registrada. Omitido → PHONE. */
+  source?: WorkoutSessionSource;
   /** Ao menos 1. */
   exercises: SubmitSessionExerciseRequest[];
 }
@@ -992,9 +1002,20 @@ export interface WorkoutSessionView {
   avgHeartRate: number | null;
   maxHeartRate: number | null;
   calories: number | null;
+  /** Sessões antigas sem o campo gravado voltam PHONE. */
+  source: WorkoutSessionSource;
+  /** Resposta mais recente do personal ligada à sessão; null se não houver. */
+  personalReply: WorkoutSessionPersonalReply | null;
   editedAt: ISODateString | null;
   createdAt: ISODateString;
   exercises: SessionExerciseView[];
+}
+
+export interface WorkoutSessionsSummary {
+  strength: number;
+  running: number;
+  /** Data do primeiro treino (finishedAt); null se o aluno ainda não tem sessões. */
+  since: ISODateString | null;
 }
 
 /** Presente apenas na resposta do POST /me/workout-sessions. */
@@ -1190,6 +1211,8 @@ export interface ChatAttachment {
 export interface SendChatMessageRequest {
   body?: string;
   attachments?: Array<{ mediaId: UUID }>;
+  /** Ligação opcional a uma sessão do aluno da conversa. Inválido → 400. */
+  workoutSessionId?: UUID | null;
 }
 
 export interface DeleteChatMessageResponse {
@@ -1231,6 +1254,7 @@ export interface ChatMessageView {
   threadId: UUID;
   senderId: UUID;
   body: string;
+  workoutSessionId: UUID | null;
   createdAt: ISODateString;
   readAt: ISODateString | null;
   deletedAt: ISODateString | null;
@@ -1641,3 +1665,6 @@ export interface StudentRunSessionItem {
   movingSeconds: number | null;
   avgPaceSecPerKm: number | null;
 }
+
+/** Alias: item de GET /me/run-sessions e GET /students/{id}/run-sessions. */
+export type RunSessionListItem = StudentRunSessionItem;

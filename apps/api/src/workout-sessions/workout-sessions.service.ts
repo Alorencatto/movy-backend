@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ErrorCode } from '@open-gym/domain';
-import { Prisma } from '@prisma/client';
+import { Prisma, WorkoutSessionSource } from '@prisma/client';
 import { hashCanonicalPayload } from '../common/crypto/crypto.util';
 import { AppException } from '../common/errors/app.exception';
 import { buildPaginatedResponse, decodeCursor } from '../common/pagination/cursor';
@@ -14,6 +14,12 @@ import { NotificationType } from '../notifications/push.types';
 import { RelationshipsService } from '../relationships/relationships.service';
 import { estimateWorkoutDurationMinutes } from '../routines/estimated-duration.util';
 import type { PatchWorkoutSessionDto, SubmitWorkoutSessionDto } from './dto/workout-sessions.dto';
+
+type PersonalReplyView = {
+  body: string;
+  senderId: string;
+  createdAt: string;
+} | null;
 
 interface WorkoutCursor {
   position: number;
@@ -379,7 +385,7 @@ export class WorkoutSessionsService {
     });
 
     if (existing) {
-      return this.resolveExistingSessionConflictOrReplay(existing, userId, requestHash);
+      return await this.resolveExistingSessionConflictOrReplay(existing, userId, requestHash);
     }
 
     // 2. Verify workout ownership and active trainer-student link if trainer-authored
@@ -478,6 +484,7 @@ export class WorkoutSessionsService {
             avgHeartRate: dto.avgHeartRate ?? null,
             maxHeartRate: dto.maxHeartRate ?? null,
             calories: dto.calories ?? null,
+            source: dto.source ?? WorkoutSessionSource.PHONE,
             requestHash,
           },
         });
@@ -532,10 +539,11 @@ export class WorkoutSessionsService {
         );
       }
 
+      const replies = await this.loadPersonalReplies([saved.id]);
       return {
         created: true,
         body: {
-          ...this.serializeSession(saved),
+          ...this.serializeSession(saved, replies.get(saved.id) ?? null),
           planUpdateAvailable: workout.routine.revision !== dto.routineRevision,
           currentRoutineRevision: workout.routine.revision,
         },
@@ -550,7 +558,7 @@ export class WorkoutSessionsService {
           },
         });
         if (raced) {
-          return this.resolveExistingSessionConflictOrReplay(raced, userId, requestHash);
+          return await this.resolveExistingSessionConflictOrReplay(raced, userId, requestHash);
         }
         throw new AppException(
           HttpStatus.CONFLICT,
@@ -564,6 +572,28 @@ export class WorkoutSessionsService {
 
   async listOwnSessions(userId: string, query: CursorPaginationQueryDto) {
     return this.listSessionsForTrainee(userId, query);
+  }
+
+  async getOwnSessionsSummary(userId: string) {
+    const [strength, running, first] = await Promise.all([
+      this.prisma.workoutSession.count({
+        where: { traineeId: userId, modality: 'STRENGTH' },
+      }),
+      this.prisma.workoutSession.count({
+        where: { traineeId: userId, modality: 'RUNNING' },
+      }),
+      this.prisma.workoutSession.findFirst({
+        where: { traineeId: userId },
+        orderBy: [{ finishedAt: 'asc' }, { id: 'asc' }],
+        select: { finishedAt: true },
+      }),
+    ]);
+
+    return {
+      strength,
+      running,
+      since: first ? first.finishedAt.toISOString() : null,
+    };
   }
 
   async getOwnSessionById(userId: string, sessionId: string) {
@@ -583,7 +613,8 @@ export class WorkoutSessionsService {
       );
     }
 
-    return this.serializeSession(session);
+    const replies = await this.loadPersonalReplies([session.id]);
+    return this.serializeSession(session, replies.get(session.id) ?? null);
   }
 
   async patchOwnSession(userId: string, sessionId: string, dto: PatchWorkoutSessionDto) {
@@ -658,7 +689,8 @@ export class WorkoutSessionsService {
       include: SESSION_DETAIL_INCLUDE,
     });
 
-    return this.serializeSession(updated);
+    const replies = await this.loadPersonalReplies([updated.id]);
+    return this.serializeSession(updated, replies.get(updated.id) ?? null);
   }
 
   async listStudentSessions(trainerId: string, studentId: string, query: CursorPaginationQueryDto) {
@@ -706,18 +738,19 @@ export class WorkoutSessionsService {
       include: SESSION_DETAIL_INCLUDE,
     });
 
+    const replies = await this.loadPersonalReplies(rows.map((s) => s.id));
     return buildPaginatedResponse(
-      rows.map((s) => this.serializeSession(s)),
+      rows.map((s) => this.serializeSession(s, replies.get(s.id) ?? null)),
       limit,
       (last) => ({ startedAt: last.startedAt, id: last.id }),
     );
   }
 
-  private resolveExistingSessionConflictOrReplay(
+  private async resolveExistingSessionConflictOrReplay(
     existing: SessionWithDetails & { routine: { revision: number } | null },
     userId: string,
     requestHash: string,
-  ): { created: boolean; body: Record<string, unknown> } {
+  ): Promise<{ created: boolean; body: Record<string, unknown> }> {
     if (existing.traineeId !== userId || existing.requestHash !== requestHash) {
       throw new AppException(
         HttpStatus.CONFLICT,
@@ -726,10 +759,11 @@ export class WorkoutSessionsService {
       );
     }
 
+    const replies = await this.loadPersonalReplies([existing.id]);
     return {
       created: false,
       body: {
-        ...this.serializeSession(existing),
+        ...this.serializeSession(existing, replies.get(existing.id) ?? null),
         planUpdateAvailable:
           existing.routine !== null && existing.routineRevision !== existing.routine.revision,
         currentRoutineRevision: existing.routine?.revision ?? null,
@@ -801,6 +835,7 @@ export class WorkoutSessionsService {
       avgHeartRate: dto.avgHeartRate ?? null,
       maxHeartRate: dto.maxHeartRate ?? null,
       calories: dto.calories ?? null,
+      source: dto.source ?? WorkoutSessionSource.PHONE,
       exercises: dto.exercises
         .slice()
         .sort((a, b) => a.position - b.position)
@@ -827,7 +862,44 @@ export class WorkoutSessionsService {
     });
   }
 
-  private serializeSession(session: SessionWithDetails) {
+  /** Latest non-deleted message from the thread trainer linked to each session. */
+  private async loadPersonalReplies(
+    sessionIds: string[],
+  ): Promise<Map<string, PersonalReplyView>> {
+    const map = new Map<string, PersonalReplyView>();
+    if (sessionIds.length === 0) {
+      return map;
+    }
+
+    const rows = await this.prisma.chatMessage.findMany({
+      where: {
+        workoutSessionId: { in: sessionIds },
+        deletedAt: null,
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: {
+        workoutSessionId: true,
+        body: true,
+        senderId: true,
+        createdAt: true,
+        thread: { select: { trainerId: true } },
+      },
+    });
+
+    for (const row of rows) {
+      if (!row.workoutSessionId || map.has(row.workoutSessionId)) continue;
+      if (row.senderId !== row.thread.trainerId) continue;
+      map.set(row.workoutSessionId, {
+        body: row.body,
+        senderId: row.senderId,
+        createdAt: row.createdAt.toISOString(),
+      });
+    }
+
+    return map;
+  }
+
+  private serializeSession(session: SessionWithDetails, personalReply: PersonalReplyView = null) {
     return {
       id: session.id,
       traineeId: session.traineeId,
@@ -843,6 +915,8 @@ export class WorkoutSessionsService {
       avgHeartRate: session.avgHeartRate,
       maxHeartRate: session.maxHeartRate,
       calories: session.calories,
+      source: session.source,
+      personalReply,
       editedAt: session.editedAt ? session.editedAt.toISOString() : null,
       createdAt: session.createdAt.toISOString(),
       exercises: session.exercises.map((ex) => ({

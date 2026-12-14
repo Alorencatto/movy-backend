@@ -174,6 +174,24 @@ export class ChatService {
       );
     }
 
+    const workoutSessionId = dto.workoutSessionId ?? null;
+    if (workoutSessionId) {
+      const session = await this.prisma.workoutSession.findFirst({
+        where: {
+          id: workoutSessionId,
+          traineeId: thread.studentId,
+        },
+        select: { id: true },
+      });
+      if (!session) {
+        throw new AppException(
+          HttpStatus.BAD_REQUEST,
+          ErrorCode.VALIDATION_ERROR,
+          'workoutSessionId must refer to a session of the student in this conversation.',
+        );
+      }
+    }
+
     const message = await this.prisma.$transaction(async (tx) => {
       const senders = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM users WHERE id = ${userId}::uuid AND status = 'ACTIVE' FOR SHARE
@@ -220,6 +238,7 @@ export class ChatService {
             threadId: thread.id,
             senderId: userId,
             body,
+            workoutSessionId,
             attachments: {
               create: mediaIds.map((mediaId, position) => ({ mediaId, position })),
             },
@@ -310,6 +329,7 @@ export class ChatService {
       threadId: row.threadId,
       senderId: row.senderId,
       body: row.body,
+      workoutSessionId: row.workoutSessionId,
       createdAt: row.createdAt.toISOString(),
       readAt: row.readAt?.toISOString() ?? null,
       deletedAt: row.deletedAt?.toISOString() ?? null,

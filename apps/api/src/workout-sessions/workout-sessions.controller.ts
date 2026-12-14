@@ -20,6 +20,7 @@ import {
   PatchWorkoutSessionDto,
   sessionWithEffortSchema,
   SubmitWorkoutSessionDto,
+  workoutSessionsSummarySchema,
 } from './dto/workout-sessions.dto';
 import { WorkoutSessionsService } from './workout-sessions.service';
 
@@ -66,6 +67,13 @@ export class WorkoutSessionsController {
   @ApiResponse({ status: 200, schema: paginatedSessionsWithEffortSchema })
   listOwnSessions(@CurrentUser() user: AuthUser, @Query() query: CursorPaginationQueryDto) {
     return this.workoutSessionsService.listOwnSessions(user.id, query);
+  }
+
+  @Get('me/workout-sessions/summary')
+  @ApiOperation({ summary: 'Counts of completed strength and running sessions' })
+  @ApiResponse({ status: 200, schema: workoutSessionsSummarySchema })
+  getOwnSessionsSummary(@CurrentUser() user: AuthUser) {
+    return this.workoutSessionsService.getOwnSessionsSummary(user.id);
   }
 
   @Get('me/workout-sessions/:id')

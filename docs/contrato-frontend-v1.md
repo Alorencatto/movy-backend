@@ -638,6 +638,14 @@ interface SessionExerciseView {
   sets: SessionSetView[];
 }
 
+type WorkoutSessionSource = 'PHONE' | 'APPLE_WATCH' | 'WEAR_OS' | 'LIVE_CLASS';
+
+interface WorkoutSessionPersonalReply {
+  body: string;
+  senderId: string;
+  createdAt: string; // ISO
+}
+
 interface WorkoutSessionView {
   id: string;
   traineeId: string;
@@ -652,6 +660,8 @@ interface WorkoutSessionView {
   avgHeartRate: number | null; // 30–250 ou null
   maxHeartRate: number | null; // 30–250 ou null
   calories: number | null; // 0–5000 ou null
+  source: WorkoutSessionSource; // sessões antigas → PHONE
+  personalReply: WorkoutSessionPersonalReply | null; // resposta do personal ligada à sessão
   editedAt: string | null; // preenchido após PATCH
   createdAt: string;
   exercises: SessionExerciseView[];
@@ -660,6 +670,12 @@ interface WorkoutSessionView {
 interface SubmitWorkoutSessionResponse extends WorkoutSessionView {
   planUpdateAvailable: boolean;
   currentRoutineRevision: number | null;
+}
+
+interface WorkoutSessionsSummary {
+  strength: number;
+  running: number;
+  since: string | null; // finishedAt do primeiro treino, ou null
 }
 ```
 
@@ -840,9 +856,14 @@ interface PublicRoutine {
 | GET | `/me/workouts/{id}/offline-package` | Bearer | qualquer | Pacote offline |
 | POST | `/me/workout-sessions` | Bearer | qualquer | Envia sessão concluída |
 | GET | `/me/workout-sessions` | Bearer | qualquer | Lista sessões próprias |
+| GET | `/me/workout-sessions/summary` | Bearer | qualquer | Totais força/corrida + `since` |
 | GET | `/me/workout-sessions/{id}` | Bearer | qualquer | Detalhe de sessão própria |
 | PATCH | `/me/workout-sessions/{id}` | Bearer | dono | Edita data/duração/feedback |
 | GET | `/students/{id}/workout-sessions` | Bearer | PERSONAL | Sessões do aluno |
+| POST | `/me/run-sessions` | Bearer | qualquer | Registra execução de corrida |
+| GET | `/me/run-sessions` | Bearer | qualquer | Lista corridas próprias (cursor) |
+| GET | `/me/run-sessions/{id}` | Bearer | qualquer | Detalhe de corrida própria |
+| GET | `/students/{id}/run-sessions` | Bearer | PERSONAL | Lista corridas do aluno |
 | GET | `/students/{id}/timeline` | Bearer | PERSONAL | Timeline unificada (sessões + planos) |
 | GET | `/me/exercises/{id}/history` | Bearer | qualquer | Histórico por exercício |
 | GET | `/me/exercises/{id}/load-evolution` | Bearer | qualquer | Evolução de carga |
@@ -1836,6 +1857,7 @@ Envio idempotente de sessão concluída.
   "startedAt": "2026-12-07T10:00:00.000Z",
   "finishedAt": "2026-12-07T10:45:00.000Z",
   "feedback": "Treino concluído",
+  "source": "APPLE_WATCH",
   "exercises": [
     {
       "id": "uuid-gerado-no-cliente",
@@ -1869,6 +1891,7 @@ Regras:
 | `workoutNameSnapshot` | sim | 1–150 |
 | `startedAt` / `finishedAt` | sim | ISO date-time; `finishedAt >= startedAt` |
 | `feedback` | não | máx. 2000 |
+| `source` | não | `PHONE` \| `APPLE_WATCH` \| `WEAR_OS` \| `LIVE_CLASS`; omitido → `PHONE` |
 | `exercises` | sim | ao menos 1; IDs e posições únicos |
 | `exercises[].sets` | sim | ao menos 1 por exercício; IDs e posições únicos |
 | `sets[].type` | sim | `WORK`, `WARMUP` ou `DROP` |
@@ -1906,6 +1929,8 @@ Regras:
   "avgHeartRate": 128,
   "maxHeartRate": 171,
   "calories": 312,
+  "source": "APPLE_WATCH",
+  "personalReply": null,
   "editedAt": null,
   "createdAt": "2026-12-07T10:45:01.000Z",
   "exercises": [],
@@ -1920,15 +1945,94 @@ Regras:
 
 Query: `limit`, `cursor`.
 
-**Resposta 200:** `PaginatedResponse<WorkoutSessionView>`, ordenado por `startedAt` desc.
+**Resposta 200:** `PaginatedResponse<WorkoutSessionView>`, ordenado por `startedAt` desc. Cada item inclui `source` e `personalReply`.
 
 > A listagem retorna o detalhe completo (exercícios e séries) de cada sessão. Com `limit=100`, o payload pode ficar pesado.
 
+#### `GET /me/workout-sessions/summary` — Bearer
+
+Totais para o topo da lista “Treinos feitos”.
+
+**Resposta 200:**
+
+```json
+{
+  "strength": 42,
+  "running": 11,
+  "since": "2025-09-15T18:30:00.000Z"
+}
+```
+
+- `strength` / `running`: contagem de sessões `COMPLETED` por modalidade.
+- `since`: `finishedAt` da sessão mais antiga do aluno, ou `null` se ainda não há treinos.
+
 #### `GET /me/workout-sessions/{id}` — Bearer
 
-**Resposta 200:** `WorkoutSessionView`.
+**Resposta 200:** `WorkoutSessionView` (com `source` e `personalReply`).
+
+Exemplo com resposta do personal:
+
+```json
+{
+  "id": "uuid",
+  "traineeId": "uuid",
+  "routineId": "uuid",
+  "workoutId": "uuid",
+  "routineRevision": 1,
+  "workoutNameSnapshot": "Treino A",
+  "startedAt": "2026-12-07T10:00:00.000Z",
+  "finishedAt": "2026-12-07T10:45:00.000Z",
+  "status": "COMPLETED",
+  "feedback": "Pernas cansadas",
+  "effortRating": 7,
+  "avgHeartRate": 128,
+  "maxHeartRate": 171,
+  "calories": 312,
+  "source": "PHONE",
+  "personalReply": {
+    "body": "Boa! Na próxima baixa 5 kg no agachamento.",
+    "senderId": "uuid-do-personal",
+    "createdAt": "2026-12-07T12:10:00.000Z"
+  },
+  "editedAt": null,
+  "createdAt": "2026-12-07T10:45:01.000Z",
+  "exercises": []
+}
+```
 
 `404 NOT_FOUND` se não é do usuário.
+
+#### `GET /me/run-sessions` — Bearer
+
+Lista corridas próprias. Query: `limit`, `cursor`. Ordenado por `finishedAt` desc.
+
+**Resposta 200:** `PaginatedResponse<RunSessionListItem>` (mesmo shape de `StudentRunSessionItem`).
+
+```json
+{
+  "items": [
+    {
+      "id": "uuid",
+      "traineeId": "uuid",
+      "workoutId": "uuid",
+      "workoutNameSnapshot": "Fácil 8 km",
+      "modality": "RUNNING",
+      "startedAt": "2026-12-07T07:00:00.000Z",
+      "finishedAt": "2026-12-07T07:48:00.000Z",
+      "status": "COMPLETED",
+      "effortRating": 6,
+      "executed": true,
+      "source": "APP",
+      "distanceMeters": 8021,
+      "movingSeconds": 2760,
+      "avgPaceSecPerKm": 344
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+Inclui fontes `APP`, `MANUAL` e `STRAVA` do próprio atleta. Detalhe completo continua em `GET /me/run-sessions/{id}`.
 
 #### `PATCH /me/workout-sessions/{id}` — Bearer
 
@@ -2036,7 +2140,11 @@ Use `POST /media` ou `POST /media/upload-session` com `purpose: CHAT` para envia
 
 Em `POST /chat/threads/{id}/messages`, envie texto de até 2.000 caracteres, até quatro anexos em `attachments: [{ mediaId }]` ou ambos. Áudio precisa ser o único anexo. Cada mídia deve pertencer ao remetente, ter propósito `CHAT` e ser usada em uma única mensagem. Os dois participantes podem abrir o anexo e pedir outra URL em `POST /media/{id}/signed-url`.
 
-As mensagens retornam `attachments` (array vazio quando não houver) e `deletedAt`. O resumo da conversa traz `lastMessage.attachmentKind`. O remetente pode usar `DELETE /chat/threads/{threadId}/messages/{messageId}` nas primeiras 24 horas. A rota retorna `{ "deleted": true }` e mantém na conversa uma entrada com texto vazio, sem anexos e com a data de exclusão.
+Campo opcional `workoutSessionId` (UUID): liga a mensagem a uma sessão do **aluno daquela conversa**. Use ao responder a partir do cartão do treino. Se o id não for de uma sessão desse aluno → `400 VALIDATION_ERROR`. Mensagens antigas e novas sem o campo retornam `workoutSessionId: null`.
+
+A resposta mais recente do personal com esse vínculo aparece em `WorkoutSessionView.personalReply`.
+
+As mensagens retornam `attachments` (array vazio quando não houver), `workoutSessionId` e `deletedAt`. O resumo da conversa traz `lastMessage.attachmentKind`. O remetente pode usar `DELETE /chat/threads/{threadId}/messages/{messageId}` nas primeiras 24 horas. A rota retorna `{ "deleted": true }` e mantém na conversa uma entrada com texto vazio, sem anexos e com a data de exclusão.
 
 #### Preferências de notificações
 
@@ -2097,7 +2205,7 @@ Permite que um participante da conversa denuncie uma mensagem **do outro partici
 2. Intervalados: um nó `REPEAT_GROUP` com `repeatCount` e filhos `WORK`/`RECOVERY`.
 3. Ativar a rotina; o aluno vê o treino em `GET /me/workouts` (`segmentCount` > 0, `scheduledDate`, `scheduledWeekday`).
 4. `GET /me/workouts/{id}/offline-package` devolve a árvore de segmentos e a agenda (`scheduledDate`/`scheduledWeekday`) para exibição offline.
-5. A execução de corrida é enviada em `POST /me/run-sessions` (com parciais e `route` opcional) ou importada do Strava (`/me/integrations/strava*`, `/me/external-activities*`), e lida em `GET /me/run-sessions/{id}` e `GET /students/{id}/run-sessions/{sessionId}`.
+5. A execução de corrida é enviada em `POST /me/run-sessions` (com parciais e `route` opcional) ou importada do Strava (`/me/integrations/strava*`, `/me/external-activities*`), listada em `GET /me/run-sessions` e lida em `GET /me/run-sessions/{id}` e `GET /students/{id}/run-sessions/{sessionId}`.
 
 ### 5.3 Convite e vínculo — regras de UI
 
@@ -2209,7 +2317,7 @@ As lacunas abaixo **não impedem começar o frontend**, mas precisam de decisão
 5. **Excluir rotina, exercício ou mídia individualmente:** essas operações ainda não têm endpoints.
 6. **Sessão em andamento / excluir sessão:** não existe status `IN_PROGRESS` nem exclusão individual; edição de metadados existe via `PATCH /me/workout-sessions/{id}` (janela de 7 dias).
 7. **Filtros de histórico:** não há filtro por data, treino ou período nas listagens de sessões e histórico (há janela `from`/`to` em `load-evolution` e `health-metrics`).
-8. **Contagem total:** paginação por cursor não retorna `total` (exceto `GET /me/external-activities`, que usa `page`/`perPage`/`total`).
+8. **Contagem total:** paginação por cursor não retorna `total` (exceto `GET /me/external-activities`, que usa `page`/`perPage`/`total`). Para totais de treinos feitos, use `GET /me/workout-sessions/summary`.
 9. **Range de mídia / vídeo seek:** resolvido — `POST /media/{id}/signed-url`, `GET /media/{id}` e `GET /public/media/{id}` suportam HTTP `Range` (`206 Partial Content`).
 10. **Share link de rotina DRAFT:** decidir se deve ser bloqueado.
 11. **Ativar rotina vazia:** decidir se deve ser proibido.
@@ -2219,6 +2327,7 @@ As lacunas abaixo **não impedem começar o frontend**, mas precisam de decisão
 15. **Unidade de carga:** hoje só kg; decidir se haverá preferência lb.
 16. **Esforço percebido (RPE):** `effortRating` aceita inteiro de 1 a 10 ou `null` em `POST /me/workout-sessions`, `PATCH /me/workout-sessions/{id}` e `POST /me/run-sessions`. As leituras do aluno e do personal devolvem o campo. Sessões anteriores retornam `null`.
 17. **Cadastro como PERSONAL:** decidir se precisa de verificação/aprovação.
+18. **Origem da sessão / resposta do personal / lista de corridas / summary:** `source` e `personalReply` em `WorkoutSessionView`; `workoutSessionId` no chat; `GET /me/run-sessions` paginado; `GET /me/workout-sessions/summary`.
 
 ---
 

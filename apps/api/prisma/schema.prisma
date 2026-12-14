@@ -127,6 +127,13 @@ enum WorkoutSessionStatus {
   COMPLETED
 }
 
+enum WorkoutSessionSource {
+  PHONE
+  APPLE_WATCH
+  WEAR_OS
+  LIVE_CLASS
+}
+
 enum EmailDeliveryStatus {
   PENDING
   SENT
@@ -669,6 +676,7 @@ model WorkoutSession {
   routineRevision     Int?                 @map("routine_revision")
   workoutNameSnapshot String               @map("workout_name_snapshot") @db.VarChar(150)
   modality            WorkoutModality      @default(STRENGTH)
+  source              WorkoutSessionSource @default(PHONE)
   startedAt           DateTime             @map("started_at") @db.Timestamptz(6)
   finishedAt          DateTime             @map("finished_at") @db.Timestamptz(6)
   status              WorkoutSessionStatus @default(COMPLETED)
@@ -690,6 +698,7 @@ model WorkoutSession {
   healthMetricSamples HealthMetricSample[]
   runData             SessionRun?
   matchedActivities   ExternalActivity[]   @relation("ActivitySession")
+  chatReplies         ChatMessage[]        @relation("ChatMessageWorkoutSession")
 
   @@index([traineeId, startedAt(sort: Desc)], map: "idx_workout_sessions_trainee_started")
   @@map("workout_sessions")
@@ -835,20 +844,23 @@ model ChatThread {
 }
 
 model ChatMessage {
-  id        String    @id @default(uuid()) @db.Uuid
-  threadId  String    @map("thread_id") @db.Uuid
-  senderId  String    @map("sender_id") @db.Uuid
-  body      String    @db.VarChar(2000)
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  readAt    DateTime? @map("read_at") @db.Timestamptz(6)
-  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+  id               String    @id @default(uuid()) @db.Uuid
+  threadId         String    @map("thread_id") @db.Uuid
+  senderId         String    @map("sender_id") @db.Uuid
+  body             String    @db.VarChar(2000)
+  workoutSessionId String?   @map("workout_session_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  readAt           DateTime? @map("read_at") @db.Timestamptz(6)
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(6)
 
-  thread  ChatThread          @relation(fields: [threadId], references: [id], onDelete: Cascade)
-  sender  User                @relation("ChatMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
-  reports ChatMessageReport[]
-  attachments ChatAttachment[]
+  thread         ChatThread          @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  sender         User                @relation("ChatMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  workoutSession WorkoutSession?     @relation("ChatMessageWorkoutSession", fields: [workoutSessionId], references: [id], onDelete: SetNull)
+  reports        ChatMessageReport[]
+  attachments    ChatAttachment[]
 
   @@index([threadId, createdAt(sort: Desc), id(sort: Desc)], map: "idx_chat_messages_thread_created")
+  @@index([workoutSessionId, createdAt(sort: Desc)], map: "idx_chat_messages_workout_session")
   @@map("chat_messages")
 }
 

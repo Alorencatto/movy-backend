@@ -279,7 +279,7 @@ describe('Movy Backend MVP (e2e)', () => {
       .expect(200);
 
     const sessionId = randomUUID();
-    await request(app.getHttpServer())
+    const createdSession = await request(app.getHttpServer())
       .post('/v1/me/workout-sessions')
       .set('Authorization', `Bearer ${solo.accessToken}`)
       .send({
@@ -291,6 +291,7 @@ describe('Movy Backend MVP (e2e)', () => {
         finishedAt: '2026-12-07T10:45:00Z',
         feedback: 'Bom treino',
         effortRating: 8,
+        source: 'APPLE_WATCH',
         exercises: [
           {
             id: randomUUID(),
@@ -311,14 +312,29 @@ describe('Movy Backend MVP (e2e)', () => {
         ],
       })
       .expect(201);
+    expect(createdSession.body.source).toBe('APPLE_WATCH');
+    expect(createdSession.body.personalReply).toBeNull();
 
     const sessions = await request(app.getHttpServer())
       .get('/v1/me/workout-sessions')
       .set('Authorization', `Bearer ${solo.accessToken}`)
       .expect(200);
     expect(sessions.body.items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: sessionId, effortRating: 8 }),
+      expect.objectContaining({
+        id: sessionId,
+        effortRating: 8,
+        source: 'APPLE_WATCH',
+        personalReply: null,
+      }),
     ]));
+
+    const summary = await request(app.getHttpServer())
+      .get('/v1/me/workout-sessions/summary')
+      .set('Authorization', `Bearer ${solo.accessToken}`)
+      .expect(200);
+    expect(summary.body.strength).toBeGreaterThanOrEqual(1);
+    expect(summary.body.running).toBe(0);
+    expect(summary.body.since).toBeTruthy();
 
     const secondRoutine = await request(app.getHttpServer())
       .post('/v1/me/routines')
@@ -1769,6 +1785,7 @@ describe('Movy Backend MVP (e2e)', () => {
       .send({ body: 'Como foi o treino?' })
       .expect(201);
     expect(sent.body.body).toBe('Como foi o treino?');
+    expect(sent.body.workoutSessionId).toBeNull();
 
     const studentReply = await request(app.getHttpServer())
       .post(`/v1/chat/threads/${thread.body.id}/messages`)
@@ -1776,6 +1793,7 @@ describe('Movy Backend MVP (e2e)', () => {
       .send({ body: 'Foi bem, carga ok.' })
       .expect(201);
     expect(studentReply.body.body).toBe('Foi bem, carga ok.');
+    expect(studentReply.body.workoutSessionId).toBeNull();
 
     const messages = await request(app.getHttpServer())
       .get(`/v1/chat/threads/${thread.body.id}/messages`)
@@ -2235,6 +2253,24 @@ describe('Movy Backend MVP (e2e)', () => {
     expect(listed.body.items).toHaveLength(1);
     expect(listed.body.items[0].source).toBe('MANUAL');
     expect(listed.body.items[0].distanceMeters).toBe(8000);
+
+    const ownListed = await request(app.getHttpServer())
+      .get('/v1/me/run-sessions')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+    expect(ownListed.body.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: payload.id,
+          source: 'MANUAL',
+          distanceMeters: 8000,
+          movingSeconds: 2400,
+          avgPaceSecPerKm: 300,
+          executed: true,
+        }),
+      ]),
+    );
+    expect(ownListed.body.nextCursor).toBeNull();
 
     await request(app.getHttpServer())
       .get('/v1/me/integrations/strava')
@@ -3232,5 +3268,116 @@ describe('Movy Backend MVP (e2e)', () => {
       .post('/v1/auth/login')
       .send({ email: personal.email, password: 'N3wStr0ngP@ss!' })
       .expect(200);
+  });
+
+  it('Workout session source, personalReply via chat, and invalid workoutSessionId', async () => {
+    const trainer = await registerUser('Reply Coach', 'reply-pt', ['PERSONAL']);
+    const student = await registerUser('Reply Student', 'reply-st', ['TRAINEE']);
+
+    const inv = await request(app.getHttpServer())
+      .post('/v1/invitations')
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({})
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/v1/invitations/accept')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({ token: inv.body.token })
+      .expect(200);
+
+    const routine = await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/routines`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({
+        name: 'Plano reply',
+        workouts: [
+          {
+            name: 'A',
+            position: 1,
+            exercises: [
+              {
+                exerciseId: globalExerciseId,
+                position: 1,
+                plannedSets: [{ position: 1, type: 'WORK', targetReps: 10, targetLoadKg: 40 }],
+              },
+            ],
+          },
+        ],
+      })
+      .expect(201);
+    const workoutId = routine.body.workouts[0].id as string;
+    await request(app.getHttpServer())
+      .post(`/v1/routines/${routine.body.id}/activate`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+
+    const sessionId = randomUUID();
+    await request(app.getHttpServer())
+      .post('/v1/me/workout-sessions')
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .send({
+        id: sessionId,
+        workoutId,
+        routineRevision: 1,
+        workoutNameSnapshot: 'A',
+        startedAt: '2026-12-14T10:00:00.000Z',
+        finishedAt: '2026-12-14T10:40:00.000Z',
+        exercises: [
+          {
+            id: randomUUID(),
+            exerciseId: globalExerciseId,
+            nameSnapshot: 'Agachamento',
+            position: 1,
+            sets: [{ id: randomUUID(), position: 1, type: 'WORK', reps: 10, loadKg: 40 }],
+          },
+        ],
+      })
+      .expect(201);
+
+    const detailBefore = await request(app.getHttpServer())
+      .get(`/v1/me/workout-sessions/${sessionId}`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+    expect(detailBefore.body.source).toBe('PHONE');
+    expect(detailBefore.body.personalReply).toBeNull();
+
+    const thread = await request(app.getHttpServer())
+      .post(`/v1/students/${student.id}/chat/thread`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post(`/v1/chat/threads/${thread.body.id}/messages`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({ body: 'sessão inexistente', workoutSessionId: randomUUID() })
+      .expect(400);
+
+    const reply = await request(app.getHttpServer())
+      .post(`/v1/chat/threads/${thread.body.id}/messages`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .send({
+        body: 'Boa! Na próxima baixa a carga.',
+        workoutSessionId: sessionId,
+      })
+      .expect(201);
+    expect(reply.body.workoutSessionId).toBe(sessionId);
+
+    const detailAfter = await request(app.getHttpServer())
+      .get(`/v1/me/workout-sessions/${sessionId}`)
+      .set('Authorization', `Bearer ${student.accessToken}`)
+      .expect(200);
+    expect(detailAfter.body.personalReply).toEqual(
+      expect.objectContaining({
+        body: 'Boa! Na próxima baixa a carga.',
+        senderId: trainer.id,
+      }),
+    );
+
+    const trainerList = await request(app.getHttpServer())
+      .get(`/v1/students/${student.id}/workout-sessions`)
+      .set('Authorization', `Bearer ${trainer.accessToken}`)
+      .expect(200);
+    expect(trainerList.body.items[0].source).toBe('PHONE');
+    expect(trainerList.body.items[0].personalReply?.body).toBe('Boa! Na próxima baixa a carga.');
   });
 });

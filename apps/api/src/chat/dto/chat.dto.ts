@@ -24,6 +24,15 @@ export class SendChatMessageDto {
   @MaxLength(2000)
   body?: string;
 
+  @ApiPropertyOptional({
+    format: 'uuid',
+    nullable: true,
+    description: 'Links the message to a workout session of the student in this thread.',
+  })
+  @IsOptional()
+  @IsUUID()
+  workoutSessionId?: string | null;
+
   @ApiPropertyOptional({ type: [SendChatAttachmentDto], maxItems: 4 })
   @IsOptional()
   @IsArray()

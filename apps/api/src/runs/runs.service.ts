@@ -6,9 +6,16 @@ import { Prisma, type RunExecutionSource } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { hashCanonicalPayload } from '../common/crypto/crypto.util';
 import { AppException } from '../common/errors/app.exception';
+import { buildPaginatedResponse, decodeCursor } from '../common/pagination/cursor';
+import type { CursorPaginationQueryDto } from '../common/pagination/pagination-query.dto';
 import { PrismaService } from '../database/prisma.service';
 import { RelationshipsService } from '../relationships/relationships.service';
 import type { SubmitRunSessionDto } from './dto/run-sessions.dto';
+
+interface RunListCursor {
+  finishedAt: string;
+  id: string;
+}
 
 const RUN_INCLUDE = {
   runData: {
@@ -213,6 +220,35 @@ export class RunsService {
     return this.serialize(row);
   }
 
+  async listOwnRunSessions(userId: string, query: CursorPaginationQueryDto) {
+    const limit = query.limit ?? 20;
+    const decoded = query.cursor ? decodeCursor<RunListCursor>(query.cursor) : null;
+
+    const rows = await this.prisma.workoutSession.findMany({
+      where: {
+        traineeId: userId,
+        modality: 'RUNNING',
+        ...(decoded
+          ? {
+              OR: [
+                { finishedAt: { lt: new Date(decoded.finishedAt) } },
+                { finishedAt: new Date(decoded.finishedAt), id: { lt: decoded.id } },
+              ],
+            }
+          : {}),
+      },
+      include: RUN_INCLUDE,
+      orderBy: [{ finishedAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+    });
+
+    return buildPaginatedResponse(
+      rows.map((r) => this.serializeListItem(r)),
+      limit,
+      (last) => ({ finishedAt: last.finishedAt, id: last.id }),
+    );
+  }
+
   async listStudentRunSessions(trainerId: string, studentId: string) {
     await this.relationshipsService.assertOpenLink(trainerId, studentId);
     const rows = await this.prisma.workoutSession.findMany({
@@ -388,9 +424,13 @@ export class RunsService {
     };
   }
 
-  /** Personal view: no Strava-derived metrics (source already filtered). */
-  serializeForPersonal(session: RunSessionRow) {
+  /** List item for athlete and personal (same shape as StudentRunSessionItem). */
+  serializeListItem(session: RunSessionRow) {
     const full = this.serialize(session);
+    const run =
+      session.runDataRemovedAt || !session.runData || session.runData.dataRemovedAt
+        ? null
+        : session.runData;
     return {
       id: full.id,
       traineeId: full.traineeId,
@@ -401,12 +441,17 @@ export class RunsService {
       finishedAt: full.finishedAt,
       status: full.status,
       effortRating: full.effortRating,
-      executed: true,
-      source: full.run?.source ?? null,
-      distanceMeters: full.run?.distanceMeters ?? null,
-      movingSeconds: full.run?.movingSeconds ?? null,
-      avgPaceSecPerKm: full.run?.avgPaceSecPerKm ?? null,
+      executed: true as const,
+      source: run?.source ?? null,
+      distanceMeters: run?.distanceMeters ?? null,
+      movingSeconds: run?.movingSeconds ?? null,
+      avgPaceSecPerKm: run?.avgPaceSecPerKm ?? null,
     };
+  }
+
+  /** Personal view: no Strava-derived metrics (source already filtered). */
+  serializeForPersonal(session: RunSessionRow) {
+    return this.serializeListItem(session);
   }
 
   private validateSegments(dto: SubmitRunSessionDto): void {

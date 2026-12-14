@@ -137,8 +137,9 @@ Workout no body: `modality` `STRENGTH`\|`RUNNING`; RUNNING exige `runType` + `se
 |---|---|---|---|
 | GET | `/me/workouts` | T | Treinos ACTIVE disponíveis |
 | GET | `/me/workouts/:id/offline-package` | T | Pacote offline (força ou segmentos) |
-| POST | `/me/workout-sessions` | T | Submit idempotente (força) |
-| GET | `/me/workout-sessions` | T | Histórico próprio |
+| POST | `/me/workout-sessions` | T | Submit idempotente (força); `source` opcional |
+| GET | `/me/workout-sessions` | T | Histórico próprio (`source`, `personalReply`) |
+| GET | `/me/workout-sessions/summary` | T | Totais força/corrida + `since` |
 | GET | `/me/workout-sessions/:id` | T | Detalhe |
 | PATCH | `/me/workout-sessions/:id` | T | Edição na janela |
 | GET | `/students/:id/workout-sessions` | P | Sessões do aluno |
@@ -194,6 +195,7 @@ Workout no body: `modality` `STRENGTH`\|`RUNNING`; RUNNING exige `runType` + `se
 | Método | Path | Papel | Descrição |
 |---|---|---|---|
 | POST | `/me/run-sessions` | T | Registra execução APP/MANUAL |
+| GET | `/me/run-sessions` | T | Lista própria (cursor, `finishedAt` desc) |
 | GET | `/me/run-sessions/:id` | T | Detalhe |
 | GET | `/students/:id/run-sessions` | P | Sem métricas `source=STRAVA` |
 | GET | `/me/integrations/strava` | T | Status conexão |
