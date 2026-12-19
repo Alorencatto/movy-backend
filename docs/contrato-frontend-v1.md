@@ -628,6 +628,11 @@ interface SessionSetView {
   durationSeconds: number | null;
   notes: string | null; // máx. 500; útil em DROP
   completedAt: string | null;
+  /**
+   * Snapshot do alvo no submit. `null` em sessões anteriores a este campo
+   * ou quando não havia `plannedSetId` do próprio treino. Não inferir.
+   */
+  target: { reps: number | null; loadKg: number | null } | null;
 }
 
 interface SessionExerciseView {
@@ -860,6 +865,7 @@ interface PublicRoutine {
 | GET | `/me/workout-sessions/{id}` | Bearer | qualquer | Detalhe de sessão própria |
 | PATCH | `/me/workout-sessions/{id}` | Bearer | dono | Edita data/duração/feedback |
 | GET | `/students/{id}/workout-sessions` | Bearer | PERSONAL | Sessões do aluno |
+| GET | `/students/{id}/progress-summary` | Bearer | PERSONAL | Resumo de aderência, volume e corrida |
 | POST | `/me/run-sessions` | Bearer | qualquer | Registra execução de corrida |
 | GET | `/me/run-sessions` | Bearer | qualquer | Lista corridas próprias (cursor) |
 | GET | `/me/run-sessions/{id}` | Bearer | qualquer | Detalhe de corrida própria |
@@ -2067,6 +2073,28 @@ Linha do tempo unificada da ficha. Query: `periodDays=30|90|180` (padrão `90`),
 **Resposta 200:** `PaginatedResponse<WorkoutSessionView>`.
 
 `404 NOT_FOUND` se não há vínculo ativo.
+
+Cada série inclui `target: { reps, loadKg } | null` — snapshot gravado no submit. Sessões antigas vêm com `target: null`; não reconstruir o prescrito a partir da rotina atual.
+
+#### `GET /students/{id}/progress-summary` — Bearer + `PERSONAL`
+
+Query opcional: `from` e `to` em ISO-8601. Sem ambos, a janela é os últimos 28 dias civis no fuso do aluno (`User.timezone`). Teto de 366 dias. `from > to`, data inválida ou janela maior → `400 VALIDATION_ERROR`.
+
+Acesso: personal com vínculo `ACTIVE`. Sem vínculo, aluno inexistente, conta `DISABLED` ou UUID inválido → `404 NOT_FOUND`, sem revelar existência. Aluno sem dado → `200` com zeros e `pct: null`.
+
+**Resposta 200:** `StudentProgressSummary`.
+
+Regras:
+
+- `strength.volumeKg` soma `loadKg * reps` só em séries `WORK`/`DROP` com os dois valores.
+- `strength.sessionsWithTarget` conta sessões do período com ao menos uma série com `target` preenchido.
+- `previous` repete a agregação na janela imediatamente anterior, com a mesma duração, ancorada em `from`.
+- `*DeltaPct` é `null` quando a base anterior é zero.
+- Corrida considera só `SessionRun.source = APP | MANUAL`. Strava fica fora de `running`, `adherence`, `extraSessions` e `lastSessionAt`.
+- `adherence.planned` expande `scheduledDate` (uma vez) e `scheduledWeekday` (uma vez por semana) das rotinas `ACTIVE`, só até hoje no fuso do aluno. Workout sem agenda não gera ocorrência.
+- `adherence.completed` casa sessão visível com o mesmo `workoutId` no dia local da ocorrência (`startedAt`).
+- `extraSessions` são sessões visíveis do período que não casaram com ocorrência.
+- `attention` tem no máximo 3 códigos, nesta ordem: `NO_SESSION_7D` (`daysSinceLastSession >= 7`), `ADHERENCE_BELOW_50` (`planned >= 4` e `pct < 50`), `VOLUME_DROP_20` (`previous.volumeKg > 0` e `volumeDeltaPct <= -20`).
 
 ---
 

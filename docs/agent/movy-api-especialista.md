@@ -174,11 +174,13 @@ Pace: **segundos por km** (ex.: 4:00/km = `240`).
 - `GET /me/workout-sessions` / `GET /me/workout-sessions/:id`
 - `PATCH /me/workout-sessions/:id` — edição dentro da janela
 - `GET /students/:id/workout-sessions`
+- `GET /students/:studentId/progress-summary` — aderência, volume e corrida; `from`/`to` opcionais; Strava fora
 
 ### 4.10 History
 - `GET /me/exercises/:id/history`
 - `GET /me/exercises/:id/load-evolution`
 - `GET /students/:studentId/exercises/:id/load-evolution`
+- `GET /students/:studentId/progress-summary`
 
 ### 4.11 Sharing
 - `POST /routines/:id/share-links` — token uma vez

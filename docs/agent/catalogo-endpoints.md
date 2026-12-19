@@ -143,6 +143,7 @@ Workout no body: `modality` `STRENGTH`\|`RUNNING`; RUNNING exige `runType` + `se
 | GET | `/me/workout-sessions/:id` | T | Detalhe |
 | PATCH | `/me/workout-sessions/:id` | T | Edição na janela |
 | GET | `/students/:id/workout-sessions` | P | Sessões do aluno |
+| GET | `/students/:studentId/progress-summary` | P | Resumo de aderência, volume e corrida (`from`/`to` opcionais) |
 
 ## History
 
@@ -151,6 +152,7 @@ Workout no body: `modality` `STRENGTH`\|`RUNNING`; RUNNING exige `runType` + `se
 | GET | `/me/exercises/:id/history` | T | Histórico por exercício |
 | GET | `/me/exercises/:id/load-evolution` | T | Série temporal de carga |
 | GET | `/students/:studentId/exercises/:id/load-evolution` | P | Evolução do aluno |
+| GET | `/students/:studentId/progress-summary` | P | Resumo comparativo planejado × executado |
 
 ## Sharing
 

@@ -455,13 +455,28 @@ export class WorkoutSessionsService {
       .flatMap((e) => e.sets.map((s) => s.plannedSetId))
       .filter((id): id is string => Boolean(id));
     const validPlannedSetIds = new Set<string>();
+    const plannedTargetsById = new Map<
+      string,
+      { targetReps: number | null; targetLoadKg: number | null }
+    >();
     if (plannedSetIds.length > 0) {
       const foundPlanned = await this.prisma.plannedSet.findMany({
         where: { id: { in: plannedSetIds } },
-        select: { id: true },
+        select: {
+          id: true,
+          targetReps: true,
+          targetLoadKg: true,
+          workoutExercise: { select: { workoutId: true } },
+        },
       });
       for (const p of foundPlanned) {
         validPlannedSetIds.add(p.id);
+        if (p.workoutExercise.workoutId === workout.id) {
+          plannedTargetsById.set(p.id, {
+            targetReps: p.targetReps,
+            targetLoadKg: p.targetLoadKg !== null ? Number(p.targetLoadKg) : null,
+          });
+        }
       }
     }
 
@@ -501,19 +516,27 @@ export class WorkoutSessionsService {
           });
 
           await tx.sessionSet.createMany({
-            data: ex.sets.map((s) => ({
-              id: s.id,
-              sessionExerciseId: ex.id,
-              plannedSetId:
-                s.plannedSetId && validPlannedSetIds.has(s.plannedSetId) ? s.plannedSetId : null,
-              position: s.position,
-              type: s.type,
-              reps: s.reps ?? null,
-              loadKg: s.loadKg ?? null,
-              durationSeconds: s.durationSeconds ?? null,
-              notes: s.notes?.trim() || null,
-              completedAt: s.completedAt ? new Date(s.completedAt) : finishedAt,
-            })),
+            data: ex.sets.map((s) => {
+              const snapshot =
+                s.plannedSetId && plannedTargetsById.has(s.plannedSetId)
+                  ? plannedTargetsById.get(s.plannedSetId)!
+                  : null;
+              return {
+                id: s.id,
+                sessionExerciseId: ex.id,
+                plannedSetId:
+                  s.plannedSetId && validPlannedSetIds.has(s.plannedSetId) ? s.plannedSetId : null,
+                plannedTargetReps: snapshot?.targetReps ?? null,
+                plannedTargetLoadKg: snapshot?.targetLoadKg ?? null,
+                position: s.position,
+                type: s.type,
+                reps: s.reps ?? null,
+                loadKg: s.loadKg ?? null,
+                durationSeconds: s.durationSeconds ?? null,
+                notes: s.notes?.trim() || null,
+                completedAt: s.completedAt ? new Date(s.completedAt) : finishedAt,
+              };
+            }),
           });
         }
 
@@ -934,6 +957,13 @@ export class WorkoutSessionsService {
           durationSeconds: s.durationSeconds,
           notes: s.notes,
           completedAt: s.completedAt ? s.completedAt.toISOString() : null,
+          target:
+            s.plannedTargetReps !== null || s.plannedTargetLoadKg !== null
+              ? {
+                  reps: s.plannedTargetReps,
+                  loadKg: s.plannedTargetLoadKg !== null ? Number(s.plannedTargetLoadKg) : null,
+                }
+              : null,
         })),
       })),
     };

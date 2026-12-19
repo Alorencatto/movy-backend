@@ -966,6 +966,11 @@ export interface SubmitWorkoutSessionRequest {
   exercises: SubmitSessionExerciseRequest[];
 }
 
+export interface SessionSetTargetView {
+  reps: number | null;
+  loadKg: number | null;
+}
+
 export interface SessionSetView {
   id: UUID;
   plannedSetId: UUID | null;
@@ -976,6 +981,11 @@ export interface SessionSetView {
   durationSeconds: number | null;
   notes: string | null;
   completedAt: ISODateString | null;
+  /**
+   * Alvo prescrito no momento do submit. `null` em sessões antigas (sem snapshot)
+   * ou quando a série não tinha `plannedSetId` pertencente ao treino.
+   */
+  target: SessionSetTargetView | null;
 }
 
 export interface SessionExerciseView {
@@ -1022,6 +1032,45 @@ export interface WorkoutSessionsSummary {
 export interface SubmitWorkoutSessionResponse extends WorkoutSessionView {
   planUpdateAvailable: boolean;
   currentRoutineRevision: number | null;
+}
+
+export type ProgressAttentionCode = 'NO_SESSION_7D' | 'ADHERENCE_BELOW_50' | 'VOLUME_DROP_20';
+
+export interface ProgressAttentionItem {
+  code: ProgressAttentionCode;
+  /** Presente apenas em `NO_SESSION_7D`. */
+  daysSinceLastSession?: number;
+}
+
+export interface StudentProgressSummary {
+  studentId: UUID;
+  from: ISODateString;
+  to: ISODateString;
+  timezone: string;
+  strength: {
+    sessions: number;
+    sets: number;
+    volumeKg: number;
+    sessionsWithTarget: number;
+    previous: { sessions: number; volumeKg: number };
+    volumeDeltaPct: number | null;
+  };
+  running: {
+    sessions: number;
+    distanceMeters: number;
+    movingSeconds: number;
+    avgPaceSecPerKm: number | null;
+    previous: { sessions: number; distanceMeters: number };
+    distanceDeltaPct: number | null;
+  };
+  adherence: {
+    planned: number;
+    completed: number;
+    pct: number | null;
+    extraSessions: number;
+  };
+  attention: ProgressAttentionItem[];
+  lastSessionAt: ISODateString | null;
 }
 
 /* -------------------------------------------------------------------------- */

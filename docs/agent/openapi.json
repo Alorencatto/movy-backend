@@ -4178,6 +4178,205 @@
         ]
       }
     },
+    "/v1/students/{studentId}/progress-summary": {
+      "get": {
+        "description": "Deterministic adherence, strength volume and running totals. Strava-sourced runs are excluded. Default window: last 28 civil days in the student timezone.",
+        "operationId": "HistoryController_getStudentProgressSummary",
+        "parameters": [
+          {
+            "name": "studentId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "description": "Início da janela (ISO-8601). Omitido com `to` → últimos 28 dias no fuso do aluno.",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "description": "Fim da janela (ISO-8601). Omitido com `from` → últimos 28 dias no fuso do aluno.",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Progress summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "studentId",
+                    "from",
+                    "to",
+                    "timezone",
+                    "strength",
+                    "running",
+                    "adherence",
+                    "attention",
+                    "lastSessionAt"
+                  ],
+                  "properties": {
+                    "studentId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "from": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "to": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "example": "America/Sao_Paulo"
+                    },
+                    "strength": {
+                      "type": "object",
+                      "properties": {
+                        "sessions": {
+                          "type": "integer"
+                        },
+                        "sets": {
+                          "type": "integer"
+                        },
+                        "volumeKg": {
+                          "type": "number"
+                        },
+                        "sessionsWithTarget": {
+                          "type": "integer"
+                        },
+                        "previous": {
+                          "type": "object",
+                          "properties": {
+                            "sessions": {
+                              "type": "integer"
+                            },
+                            "volumeKg": {
+                              "type": "number"
+                            }
+                          }
+                        },
+                        "volumeDeltaPct": {
+                          "type": "number",
+                          "nullable": true
+                        }
+                      }
+                    },
+                    "running": {
+                      "type": "object",
+                      "properties": {
+                        "sessions": {
+                          "type": "integer"
+                        },
+                        "distanceMeters": {
+                          "type": "integer"
+                        },
+                        "movingSeconds": {
+                          "type": "integer"
+                        },
+                        "avgPaceSecPerKm": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "previous": {
+                          "type": "object",
+                          "properties": {
+                            "sessions": {
+                              "type": "integer"
+                            },
+                            "distanceMeters": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "distanceDeltaPct": {
+                          "type": "number",
+                          "nullable": true
+                        }
+                      }
+                    },
+                    "adherence": {
+                      "type": "object",
+                      "properties": {
+                        "planned": {
+                          "type": "integer"
+                        },
+                        "completed": {
+                          "type": "integer"
+                        },
+                        "pct": {
+                          "type": "number",
+                          "nullable": true
+                        },
+                        "extraSessions": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "attention": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string",
+                            "enum": [
+                              "NO_SESSION_7D",
+                              "ADHERENCE_BELOW_50",
+                              "VOLUME_DROP_20"
+                            ]
+                          },
+                          "daysSinceLastSession": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "lastSessionAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid window"
+          },
+          "404": {
+            "description": "Student link not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Student progress summary for a personal with an active link",
+        "tags": [
+          "History"
+        ]
+      }
+    },
     "/v1/me/run-sessions": {
       "post": {
         "operationId": "RunsController_submit",
